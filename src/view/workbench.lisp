@@ -40,6 +40,11 @@
     :accessor      workbench--open-request
     :type          list
     :documentation "The channel selection to retry if opening fails.")
+   (first-submission
+    :initform      nil
+    :accessor      workbench--first-submission
+    :type          list
+    :documentation "A first draft as (TEXT IMAGES [IDENTIFIER]), bound to the current generation.")
    (transcript
     :initform      (make-transcript)
     :accessor      workbench-transcript
@@ -277,6 +282,22 @@ names in capitals are kept."
   "Return T if WORKBENCH is attached to a channel."
   (and (eq (workbench-attachment workbench) ':attached) t))
 
+(-> workbench--picker-p (workbench) boolean)
+(defun workbench--picker-p (workbench)
+  "Return T if the picker can start a fresh channel for a first message."
+  (and (not (workbench-demo-p workbench))
+       (launch-pick-p (workbench-launch workbench))
+       (null (workbench-session workbench))
+       (member (workbench-attachment workbench) '(:none :opening))
+       t))
+
+(-> workbench-can-send-p (workbench) boolean)
+(defun workbench-can-send-p (workbench)
+  "Return T if the composer can submit to the channel or start one."
+  (and (null (workbench--first-submission workbench))
+       (or (workbench-attached-p workbench)
+           (workbench--picker-p workbench))))
+
 (-> workbench-channel (workbench) (or null string))
 (defun workbench-channel (workbench)
   "Return the identifier of the channel shown in WORKBENCH, or NIL."
@@ -385,6 +406,7 @@ goal comes from the newest goal record seen in the history and in live events."
           (workbench-working-since workbench) nil
           (workbench-approval workbench)      nil
           (workbench-pending workbench)       nil
+          (workbench--first-submission workbench) nil
           (workbench--refreshes workbench)        nil
           (workbench--waiting workbench)          nil
           (workbench--waiting-pathname workbench) nil
@@ -422,16 +444,28 @@ goal comes from the newest goal record seen in the history and in live events."
   (workbench-redraw workbench)
   nil)
 
+(-> workbench--same-draft-p (workbench list) boolean)
+(defun workbench--same-draft-p (workbench submission)
+  "Return T if SUBMISSION still matches the text and images in the composer."
+  (and (equal (composer-text workbench) (first submission))
+       (equal (workbench-attachments workbench) (second submission))))
+
 (-> workbench-retry (workbench) null)
 (defun workbench-retry (workbench)
   "Reconnect a closed channel in its folder, or repeat a failed open request."
-  (cond ((and (launch-pick-p (workbench-launch workbench)) (null (workbench-session workbench)))
-         (workbench-open-picker workbench))
-        ((eq (workbench-attachment workbench) ':closed)
-         (workbench-open workbench :channel (workbench-channel workbench)
-                         :directory (workbench-directory workbench) :new-p t))
-        (t
-         (apply #'workbench-open workbench (workbench--open-request workbench)))))
+  (let* ((submission (workbench--first-submission workbench))
+         (resend-p   (and submission (eq (workbench-attachment workbench) ':failed)
+                          (null (third submission)) (workbench--same-draft-p workbench submission))))
+    (cond ((and (launch-pick-p (workbench-launch workbench)) (null (workbench-session workbench)))
+           (workbench-open-picker workbench))
+          ((eq (workbench-attachment workbench) ':closed)
+           (workbench-open workbench :channel (workbench-channel workbench)
+                           :directory (workbench-directory workbench) :new-p t))
+          (t
+           (apply #'workbench-open workbench (workbench--open-request workbench))))
+    (when resend-p
+      (setf (workbench--first-submission workbench) submission)))
+  nil)
 
 (-> workbench-run-aside (workbench t function &key (:generation (or null integer))) null)
 (defun workbench-run-aside (workbench request function &key generation)
@@ -460,7 +494,7 @@ regardless of which channel is shown when the function returns."
   "Start the world server for the channel picker without opening a channel."
   (let ((world (workbench-world workbench)))
     (setf (workbench-sidebar-shown-p workbench) t
-          (workbench-drawer-open-p workbench) t
+          (workbench--first-submission workbench) nil
           (workbench-attachment workbench) ':opening
           (workbench-progress workbench) '(0 "connecting to the world server")
           (workbench-failure workbench) nil)
@@ -671,9 +705,19 @@ TEXT is a Lisp form such as (model). The name is NIL if TEXT is not a form."
 (defparameter *history-recall-limit* 200
   "The number of sent texts kept for recall with the arrow keys.")
 
-(-> workbench-submit (workbench string &key (:steer-p boolean) (:images list)) boolean)
-(defun workbench-submit (workbench text &key steer-p images)
-  "Send TEXT with IMAGES to the channel. Return T if the text was sent or handled by the window.
+(-> workbench--open-first-channel (workbench list) null)
+(defun workbench--open-first-channel (workbench submission)
+  "Start a fresh channel for SUBMISSION, which is sent only if that channel attaches."
+  (workbench-new-channel workbench)
+  (setf (workbench--first-submission workbench) submission)
+  nil)
+
+(-> workbench-submit (workbench string &key (:steer-p boolean) (:images list) (:start-p boolean) (:first-p boolean)) boolean)
+(defun workbench-submit (workbench text &key steer-p images start-p first-p)
+  "Send TEXT with IMAGES to the channel. Return T if the composer can be cleared now.
+
+With START-P, submit from the composer, starting a channel from the picker if
+needed. With FIRST-P, send a pending first submission and wait for its receipt.
 
 While the agent works, a message steers the running turn if STEER-P is true.
 Otherwise, the message waits as a follow-up. The message is shown above the
@@ -683,18 +727,30 @@ composer until the agent takes it up."
     (cond
       ((and (zerop (length trimmed)) (null images))
        nil)
+      ((and start-p (workbench--first-submission workbench))
+       nil)
       ;; Open the view of the window for commands that open a picker in the terminal.
-      ((multiple-value-bind (name arguments-p) (command-text-name trimmed)
-         (and name
-              (not arguments-p)
-              (workbench-run-interface-command workbench name)))
+      ((and (not first-p)
+            (multiple-value-bind (name arguments-p) (command-text-name trimmed)
+              (and name (not arguments-p)
+                   (workbench-run-interface-command workbench name))))
        t)
+      ((and start-p (workbench--picker-p workbench))
+       (let ((submission (list text images)))
+         (if (eq (workbench-attachment workbench) ':opening)
+             ;; Wait for the picker startup rather than starting the server twice.
+             (setf (workbench--first-submission workbench) submission)
+             (workbench--open-first-channel workbench submission)))
+       (workbench-redraw workbench)
+       nil)
       ((not (and session (workbench-attached-p workbench)))
        (setf (workbench-notice workbench) "Not attached to a channel yet.")
        (workbench-redraw workbench)
        nil)
       (t
        (let ((identifier (format nil "aui-~D-~D" (get-universal-time) (random 1000000))))
+         (when first-p
+           (setf (workbench--first-submission workbench) (list text images identifier)))
          (unless (workbench--command-p trimmed)
            (setf (workbench-pending workbench)
                  (append (workbench-pending workbench) (list (list identifier trimmed steer-p)))))
@@ -967,13 +1023,17 @@ A reading for a channel other than the channel shown is dropped."
        ;; Send the prompt from the command line once, to the first channel that attaches.
        (let ((prompt (shiftf (launch-prompt (workbench-launch workbench)) nil)))
          (when prompt
-           (workbench-submit workbench prompt))))
+           (workbench-submit workbench prompt)))
+       (let ((submission (workbench--first-submission workbench)))
+         (when (and submission (null (third submission)))
+           (workbench-submit workbench (first submission) :images (second submission) :first-p t))))
       (:failed
        (setf (workbench-attachment workbench) ':failed
              (workbench-progress workbench)   nil
              (workbench-failure workbench)    (or detail "The channel could not be opened.")))
       (:closed
-       (setf (workbench-attachment workbench) ':closed
+       (setf (workbench--first-submission workbench) nil
+             (workbench-attachment workbench) ':closed
              (workbench-working-p workbench)  nil
              (workbench-approval workbench)   nil
              (workbench-failure workbench)    (or detail "The channel closed.")))))
@@ -993,7 +1053,8 @@ A reading for a channel other than the channel shown is dropped."
        (setf (workbench-progress workbench) nil
              (workbench-attachment workbench) (if ok-p ':none ':failed)
              (workbench-failure workbench) (result-event-report event))
-       (unless ok-p (setf (workbench-drawer-open-p workbench) nil)))
+       (when (and ok-p (workbench--first-submission workbench))
+         (workbench--open-first-channel workbench (workbench--first-submission workbench))))
       ((equal request "_autolith/state")
        (when ok-p
          (setf (workbench-state workbench) value)))
@@ -1077,6 +1138,12 @@ A reading for a channel other than the channel shown is dropped."
                               (result-event-report event)
                               "The channel had nothing to report.")))
       ((and (consp request) (eq (first request) ':submit))
+       (let ((submission (workbench--first-submission workbench)))
+         (when (and (third submission) (equal (second request) (third submission)))
+           (setf (workbench--first-submission workbench) nil)
+           (when (and ok-p (workbench--same-draft-p workbench submission))
+             (setf (workbench-attachments workbench) nil
+                   (composer-text workbench) ""))))
        (unless ok-p
          (setf (workbench-pending workbench)
                (remove (second request) (workbench-pending workbench) :key #'first :test #'equal)

@@ -679,7 +679,8 @@ not be changed by the exercise."
                                                         (and (eq (workbench-attachment workbench) ':closed)
                                                              (not (world-served-p (workbench-world workbench)))))
                                                       :seconds 90))
-               (let* ((launch (launch-parse '("open")))
+               (let* ((launch (launch-parse (list "-C" directory "--model" "mock/mock-1"
+                                                  "--size" "700x800" "--shot" "unused.png" "open")))
                       (world  (launch-world launch))
                       (picker (make-instance 'workbench :launch launch :world world :queue (make-ui-queue))))
                  (workbench--reset-channel picker)
@@ -687,6 +688,7 @@ not be changed by the exercise."
                  (unwind-protect
                       (progn
                         (main--start picker)
+                        (window-show picker)
                         (exercise-expect "the desktop picker starts a stopped server and lists the saved channel without attaching"
                                          (exercise-live--until picker
                                                                (lambda ()
@@ -696,7 +698,30 @@ not be changed by the exercise."
                                                                             :key                                   (lambda (row) (getf row :id)))
                                                                       (world-served-p world)))
                                                                :seconds 120))
-                        (exercise-live--picture picker "live-desktop-start"))
+                        (exercise-live--picture picker "live-desktop-start")
+                        (exercise--draw picker)
+                        (exercise-expect "a narrow picker starts with the composer available"
+                                         (and (not (window-drawer-p picker))
+                                              (exercise--region picker ':send)))
+                        (let ((text      "Hello from the channel picker.")
+                              (directory (workbench-directory picker)))
+                          (exercise-live--type picker text #xff0d)
+                          (window--editor-key picker (make-key-event :code #xff0d))
+                          (exercise-expect "repeat Enter neither clears the draft nor starts another channel"
+                                           (and (equal text (composer-text picker))
+                                                (eq (workbench-attachment picker) ':opening)
+                                                (not (workbench-can-send-p picker))))
+                          (exercise-expect "Enter creates a channel in the launch folder and sends the first message once"
+                                           (exercise-live--until
+                                            picker
+                                            (lambda ()
+                                              (and (workbench-attached-p picker)
+                                                   (not (equal channel (workbench-channel picker)))
+                                                   (equal directory (workbench-directory picker))
+                                                   (equal "" (composer-text picker))
+                                                   (= 1 (count text (exercise-live--entries picker 'user-entry)
+                                                               :key #'user-entry-text :test #'equal))))))
+                          (exercise-live--picture picker "live-picker-first-message")))
                    (workbench-close picker))
                  (world-stop-server world))
                (exercise--draw workbench)

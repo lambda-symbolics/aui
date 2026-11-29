@@ -606,7 +606,8 @@ Context counts estimated by Autolith start with a tilde."
                          :action (lambda () (lightfast:copy-text (workbench-failure workbench)))))))
       (:none
        (let ((below (chrome--paint-centered "Autolith" (text-style ':display) :x left :y top :width column)))
-         (setf below (chrome--paint-centered "Pick a channel, or start a new one." (text-style ':body :face ':serif-italic)
+         (setf below (chrome--paint-centered "Write a message to start a new channel, or pick an existing one."
+                                             (text-style ':body :face ':serif-italic)
                                              :x     left
                                              :y     (+ below 12)
                                              :width column))

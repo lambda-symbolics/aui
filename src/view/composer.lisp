@@ -88,6 +88,7 @@ A step past the newest text empties the composer."
 (defun composer-send (workbench &key (steer-p (workbench-working-p workbench)))
   "Send the text and the attachments in the composer. Empty the composer if the message was sent."
   (when (workbench-submit workbench (composer-text workbench)
+                          :start-p t
                           :steer-p steer-p
                           :images  (workbench-attachments workbench))
     (setf (composer-text workbench)         ""
@@ -400,11 +401,14 @@ of a line, Ctrl-K is left unused, so that it can open the list of commands."
                         :height    32
                         :mark      ':arrow-up
                         :primary-p t
-                        :enabled-p ready-p
+                        :enabled-p (workbench-can-send-p workbench)
                         :action    (lambda () (composer-send workbench))
-                        :tooltip   (if working-p
-                                       "Steer the running turn (Enter), or queue a follow-up (Tab)"
-                                       "Send (Enter)")))))
+                        :tooltip   (cond (working-p
+                                          "Steer the running turn (Enter), or queue a follow-up (Tab)")
+                                         ((workbench--picker-p workbench)
+                                          "Send to a new channel (Enter)")
+                                         (t
+                                          "Send (Enter)"))))))
   nil)
 
 (-> composer-editor-box (workbench &key (:x integer) (:y integer) (:width integer) (:height integer)) list)
