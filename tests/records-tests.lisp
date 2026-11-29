@@ -156,6 +156,37 @@ The sequence number of the record is SEQUENCE, and the wire JSON is WIRE-JSON."
      (fiveam:is (= 3 (transcript-length transcript)))
      (fiveam:is (string= "∙ no jobs" (output-entry-text (transcript-last transcript))))))
 
+(fiveam:test permission-receipts-use-notices
+  (with-test-projector (transcript projector)
+    (projector-apply projector (list :present :text (format nil "# permissions full-access~%  commands may run with your privileges~%")))
+    (let ((entry (transcript-last transcript)))
+      (fiveam:is (typep entry 'notice-entry))
+      (fiveam:is (eq ':warning (notice-entry-tone entry)))
+      (fiveam:is (equal "commands may run with your privileges" (notice-entry-body entry))))
+    (projector-apply projector '(:work-started :kind :lisp))
+    (projector-apply projector '(:present :text "* (permissions :auto)"))
+    (projector-apply projector (list :present :text (format nil "› (permissions :auto)~%└ # permissions auto~%  commands are classified.~%")))
+    (projector-apply projector '(:present :text "⇒ NIL"))
+    (projector-apply projector '(:work-finished :kind :lisp :outcome :done))
+    (fiveam:is (= 2 (transcript-length transcript)))
+    (let ((entry (transcript-last transcript)))
+      (fiveam:is (typep entry 'notice-entry))
+      (fiveam:is (eq ':success (notice-entry-tone entry)))
+      (fiveam:is (equal "commands are classified." (notice-entry-body entry))))))
+
+(fiveam:test permission-like-lisp-output-is-kept
+  (with-test-projector (transcript projector)
+    (projector-apply projector '(:present :text "* (status)"))
+    (let ((text (format nil "# permissions ask~%  arbitrary output")))
+      (projector-apply projector (list :present :text text))
+      (fiveam:is (equal text (output-entry-text (transcript-last transcript)))))
+    (projector-apply projector '(:work-finished :kind :lisp :outcome :done))
+    (projector-apply projector '(:present :text "* (permissions :sandbox)"))
+    (projector-apply projector '(:present :text "! sandbox is unavailable"))
+    (let ((entry (transcript-last transcript)))
+      (fiveam:is (equal "(permissions :sandbox)" (output-entry-invocation entry)))
+      (fiveam:is (equal "! sandbox is unavailable" (output-entry-text entry))))))
+
 (fiveam:test portable-values-read-back
   (let ((object (portable-object "name" "model" "value" nil "list" '(:array 1 2))))
     (fiveam:is (string= "model" (portable-get object "name")))

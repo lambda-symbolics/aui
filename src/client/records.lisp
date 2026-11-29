@@ -39,6 +39,16 @@ In that case, the records of the request are used instead of the events.")
     :accessor      projector--output
     :type          (or null output-entry)
     :documentation "The open command output entry, to which more text can be added, or NIL.")
+   (permission-echo
+    :initform      nil
+    :accessor      projector--permission-echo
+    :type          (or null string)
+    :documentation "A Lisp permission form awaiting its receipt or ordinary output.")
+   (permission-return-p
+    :initform      nil
+    :accessor      projector--permission-return-p
+    :type          boolean
+    :documentation "True just after a receipt replaces the echo of its Lisp form.")
    (streamed
     :initform      0
     :accessor      projector--streamed
@@ -688,6 +698,49 @@ Two renderings of one summary have the same letters and digits."
       (projector--append projector (make-instance 'reasoning-entry :text summary))))
   nil)
 
+(-> projector--permission-form-p (string) boolean)
+(defun projector--permission-form-p (text)
+  "Return T for a single permissions command that selects a mode."
+  (let ((space '(#\Space #\Tab)))
+    (and (uiop:string-prefix-p "(permissions" (string-downcase text))
+         (char= (char text (1- (length text))) #\))
+         (let ((argument (subseq text (length "(permissions") (1- (length text)))))
+           (and (plusp (length argument))
+                (member (char argument 0) space)
+                (member (string-trim space argument) '(":ask" ":auto" ":sandbox" ":full")
+                        :test #'string-equal)
+                t)))))
+
+(-> projector--permission-notice (string) (or null notice-entry))
+(defun projector--permission-notice (text)
+  "Return the native notice for the permission receipt in TEXT, or NIL."
+  (let* ((line-end (position #\Newline text))
+         (framed-p (and line-end (uiop:string-prefix-p "› " text)
+                        (projector--permission-form-p (subseq text 2 line-end))
+                        (uiop:string-prefix-p "└ " (subseq text (1+ line-end)))))
+         (receipt  (if framed-p (subseq text (+ line-end 3)) text))
+         (end      (position #\Newline receipt))
+         (prefix   "# permissions "))
+    (when (and end (uiop:string-prefix-p prefix receipt))
+      (let* ((mode  (subseq receipt (length prefix) end))
+             (label (rest (assoc mode '(("ask" . "Ask first") ("auto" . "Auto")
+                                        ("sandboxed" . "Sandbox") ("full-access" . "Full access"))
+                                 :test #'string=)))
+             (lines (markdown-lines (subseq receipt (1+ end)))))
+        (when (and label lines (every (lambda (line) (uiop:string-prefix-p "  " line)) lines))
+          (make-instance 'notice-entry
+                         :tone (if (string= mode "full-access") ':warning ':success)
+                         :text (format nil "permissions set to ~A" label)
+                         :body (format nil "~{~A~^ ~}"
+                                       (mapcar (lambda (line) (string-trim '(#\Space #\Tab) line)) lines))))))))
+
+(-> projector--open-output (projector string) output-entry)
+(defun projector--open-output (projector invocation)
+  "Open an empty output entry for the echoed INVOCATION."
+  (setf (projector-invocation projector) nil
+        (projector--output projector)
+        (projector--append projector (make-instance 'output-entry :invocation invocation))))
+
 (-> projector--present (projector t) null)
 (defun projector--present (projector text)
   "Append the command or Lisp output TEXT to the transcript of PROJECTOR.
@@ -696,34 +749,52 @@ The parts printed by one command are joined in one entry.
 Autolith echoes local Lisp forms on a line that starts with an asterisk,
 before the output. That line becomes the invocation of the entry."
   (when (stringp text)
-    (let* ((trimmed (string-trim '(#\Newline) text))
-           (echo-p  (and (> (length trimmed) 2)
-                         (string= "* " trimmed :end2 2)
-                         (null (position #\Newline trimmed))))
-           (open    (projector--output projector))
-           (cache   (and (or (null open) (null (output-entry-invocation open)))
-                         (null (projector-invocation projector))
-                         (uiop:string-prefix-p "! cache " trimmed)
-                         (record--cache-notice (subseq trimmed 2) nil))))
+    (let* ((trimmed    (string-trim '(#\Newline) text))
+           (echo       (and (uiop:string-prefix-p "* " trimmed)
+                            (null (position #\Newline trimmed))
+                            (subseq trimmed 2)))
+           (open       (projector--output projector))
+           (invocation (projector-invocation projector))
+           (permission (and (or (null invocation) (projector--permission-form-p invocation))
+                            (or (null open) (null (output-entry-invocation open)))
+                            (projector--permission-notice trimmed)))
+           (cache      (and (null invocation)
+                            (or (null open) (null (output-entry-invocation open)))
+                            (null (projector--permission-echo projector))
+                            (uiop:string-prefix-p "! cache " trimmed)
+                            (record--cache-notice (subseq trimmed 2) nil)))
+           (blank-p    (zerop (length (string-trim '(#\Newline #\Space) trimmed))))
+           (nil-p      (string= (string-trim '(#\Space) trimmed) "⇒ NIL")))
+      (unless blank-p
+        (let ((held (shiftf (projector--permission-echo projector) nil)))
+          (when held
+            (if permission
+                (setf (projector--permission-return-p projector) t)
+                (setf open (projector--open-output projector held))))))
       (cond
-        ((zerop (length (string-trim '(#\Newline #\Space) trimmed)))
+        (blank-p
+         nil)
+        ((and (not permission) (shiftf (projector--permission-return-p projector) nil) nil-p)
          nil)
         ;; A reasoning summary printed by the terminal is shown once, as a thought.
         ((projector--reasoning-summary trimmed)
          (projector--note-reasoning projector (projector--reasoning-summary trimmed)))
+        (permission
+         (projector--close-stream projector)
+         (setf (projector-invocation projector) nil)
+         (projector--append projector permission))
         (cache
          (projector--close-stream projector)
          (projector--append projector cache))
         ;; The NIL returned by a command is dropped after the output of the command.
-        ((and open
-              (plusp (length (output-entry-text open)))
-              (string= (string-trim '(#\Space) trimmed) "⇒ NIL"))
+        ((and open (plusp (length (output-entry-text open))) nil-p)
          nil)
-        (echo-p
+        ((and echo (projector--permission-form-p echo))
          (setf (projector-invocation projector) nil
-               (projector--output projector)
-               (projector--append projector
-                                  (make-instance 'output-entry :invocation (subseq trimmed 2)))))
+               (projector--output projector) nil
+               (projector--permission-echo projector) echo))
+        (echo
+         (projector--open-output projector echo))
         ;; A notice line becomes a notice entry, unless a command run by the
         ;; person is printing. In that case, the line is part of the output.
         ((and (or (null open) (null (output-entry-invocation open)))
@@ -816,6 +887,10 @@ Events unrelated to the transcript, such as approvals and state, are ignored."
              (projector--output projector)    nil))
       (:work-finished
        (projector--close-stream projector)
+       (let ((echo (shiftf (projector--permission-echo projector) nil)))
+         (when echo
+           (projector--open-output projector echo)))
+       (setf (projector--permission-return-p projector) nil)
        (setf (projector--output projector)    nil
              (projector-invocation projector) nil))
       (otherwise

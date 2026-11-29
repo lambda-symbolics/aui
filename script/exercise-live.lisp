@@ -587,6 +587,30 @@ not be changed by the exercise."
                                                     (lambda ()
                                                       (eq ':full-access (workbench-permission-mode workbench)))
                                                     :seconds 30))
+             (exercise-expect "the mode menu produces a warning receipt with the server's explanation"
+                              (exercise-live--until
+                               workbench
+                               (lambda ()
+                                 (some (lambda (entry)
+                                         (and (eq (notice-entry-tone entry) ':warning)
+                                              (search "full user privileges" (or (notice-entry-body entry) ""))))
+                                       (exercise-live--entries workbench 'notice-entry)))
+                               :seconds 10))
+             (let ((start (transcript-length (workbench-transcript workbench))))
+               (workbench-submit workbench "(permissions :ask)")
+               (exercise-expect "a typed permission change produces a success receipt"
+                                (exercise-live--until
+                                 workbench
+                                 (lambda ()
+                                   (let ((entry (transcript-last (workbench-transcript workbench))))
+                                     (and (typep entry 'notice-entry)
+                                          (eq (notice-entry-tone entry) ':success)
+                                          (search "exact command was saved" (or (notice-entry-body entry) "")))))
+                                 :seconds 10))
+               (main--settle workbench 0.5)
+               (exercise-expect "the typed receipt leaves no command echo or Lisp NIL output"
+                                (= (1+ start) (transcript-length (workbench-transcript workbench)))))
+             (exercise-live--picture workbench "live-permission-receipts")
              ;; Settings with keyword values on the server are set by the spelling of the value.
              (workbench-set-setting workbench "permission-mode" "auto")
              (exercise-expect "a setting with keyword values can be changed"
