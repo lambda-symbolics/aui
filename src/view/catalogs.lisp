@@ -167,6 +167,8 @@
         (type  (portable-get row "type"))
         (label (or (portable-get row "label") (portable-get row "name") "")))
     (cond
+      ((equal name "model")
+       (composer--choose-model workbench))
       ((equal type "boolean")
        (workbench-set-setting workbench name
                               (if (portable-true-p (portable-get row "value")) ':false t)))

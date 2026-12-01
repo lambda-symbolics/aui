@@ -124,13 +124,15 @@ missing, the choices come from the options of the model setting. The list is
 missing, for example, if a provider cannot be reached."
   (let ((current (workbench-model workbench)))
     (or (mapcar (lambda (model)
-                  (make-choice :label     (or (portable-get model "id") "")
-                               :detail    (portable-string (portable-get model "provider"))
-                               :value     (portable-get model "id")
-                               :current-p (equal (portable-get model "id") current)))
+                  (let ((id       (or (portable-get model "id") ""))
+                        (provider (portable-string (portable-get model "provider"))))
+                    (make-choice :label     id
+                                 :detail    provider
+                                 :value     (list id provider)
+                                 :current-p (equal id current))))
                 (composer--offered-models workbench))
         (mapcar (lambda (name)
-                  (make-choice :label name :value name :current-p (equal name current)))
+                   (make-choice :label name :value (list name nil) :current-p (equal name current)))
                 (composer--setting-options workbench "model")))))
 
 (-> composer--choose-model (workbench) null)
@@ -142,8 +144,12 @@ missing, for example, if a provider cannot be reached."
           (setf (workbench-notice workbench) "the list of models is not loaded yet")
           (workbench-redraw workbench))
         (workbench-pick workbench choices
-                        (lambda (model)
-                          (workbench-set-setting workbench "model" model))
+                        (lambda (selection)
+                          (destructuring-bind (model provider) selection
+                            (workbench-submit workbench
+                                              (if provider
+                                                  (format nil "(model ~S :provider ~S)" model provider)
+                                                  (format nil "(model ~S)" model)))))
                         :title "Model")))
   nil)
 
