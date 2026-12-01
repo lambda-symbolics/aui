@@ -122,8 +122,10 @@
         (exercise-expect "the channel menu opens the protected folders panel"
                          (and folders (exercise--click workbench (list ':choice folders))
                               (equal "Protected folders" (overlay-title (workbench-overlay workbench)))))
+        (exercise--draw workbench)
+        (exercise-expect "the protected folders panel offers the native folder picker"
+                         (exercise--region workbench ':add-protected-folder))
         (alexandria:when-let ((directory (uiop:getenvp "AUI_EXERCISE_SHOTS")))
-          (exercise--draw workbench)
           (save-window-picture (workbench-window workbench)
                                (namestring (merge-pathnames "protected-folders.png" (uiop:ensure-directory-pathname directory)))))
         (workbench-show-overlay workbench nil)

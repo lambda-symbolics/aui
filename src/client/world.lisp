@@ -76,10 +76,69 @@
   "Return the version of the Autolith used to build this client."
   autolith::*autolith-version*)
 
-(-> world-user-init-file (world) string)
-(defun world-user-init-file (world)
-  "Return the trusted user initialization file for WORLD without reading it."
-  (namestring (autolith::configuration-user-init-path (world-configuration world))))
+(-> world-protected-folders-supported-p () boolean)
+(defun world-protected-folders-supported-p ()
+  "Return T if this Autolith installation supports the folder policy."
+  (and (find-symbol "*TOOL-PATH-BLACKLIST*" '#:autolith) t))
+
+(-> world--user-init-path (world) pathname)
+(defun world--user-init-path (world)
+  "Return the path to the user initialization file, following any link."
+  (let ((path (autolith::configuration-user-init-path (world-configuration world))))
+    (or (when (probe-file path)
+          (autolith::platform-truename autolith::*platform* path))
+        path)))
+
+(-> world--protected-folders-file (world) pathname)
+(defun world--protected-folders-file (world)
+  "Return the path to the folder list managed by AUI."
+  (merge-pathnames "aui-protected-folders.sexp" (world--user-init-path world)))
+
+(-> world-protected-folders (world) list)
+(defun world-protected-folders (world)
+  "Read the folder list managed by AUI without evaluating it."
+  (with-open-file (stream (world--protected-folders-file world) :if-does-not-exist nil :external-format ':utf-8)
+    (when stream
+      (with-standard-io-syntax
+        (let* ((*read-eval* nil)
+               (folders     (read stream nil nil)))
+          (unless (and (alexandria:proper-list-p folders) (every #'stringp folders))
+            (error 'client-error :message "could not read the protected folders list"))
+          folders)))))
+
+(defparameter *world-protected-folders-hook*
+  (format nil "~%;; AUI protected folders~%~A~%"
+          "(cl:with-standard-io-syntax
+  (cl:let ((cl:*read-eval* cl:nil))
+    (cl:with-open-file (folders (cl:merge-pathnames \"aui-protected-folders.sexp\" cl:*load-truename*)
+                              :if-does-not-exist cl:nil :external-format :utf-8)
+      (cl:multiple-value-bind (policy present-p) (cl:find-symbol \"*TOOL-PATH-BLACKLIST*\" :autolith)
+        (cl:when (cl:and folders present-p (cl:boundp policy))
+          (cl:dolist (folder (cl:read folders cl:nil cl:nil))
+            (cl:when (cl:stringp folder)
+              (cl:pushnew folder (cl:symbol-value policy) :test #'cl:equal))))))))")
+  "The trusted user init form that merges the AUI list with existing rules.")
+
+(-> world-change-protected-folder (world string &key (:remove-p boolean)) null)
+(defun world-change-protected-folder (world directory &key remove-p)
+  "Add DIRECTORY to the managed policy, or remove it when REMOVE-P is true."
+  (let* ((init (world--user-init-path world))
+         (data (world--protected-folders-file world))
+         (lock (merge-pathnames "aui-protected-folders.lock" data)))
+    (ensure-directories-exist data)
+    (autolith::call-with-file-lock
+     lock
+     (lambda ()
+       (let* ((source  (if (probe-file init) (uiop:read-file-string init :external-format ':utf-8) ""))
+              (folders (world-protected-folders world))
+              (updated (if remove-p
+                           (remove directory folders :test #'equal)
+                           (adjoin directory folders :test #'equal))))
+         (unless (or remove-p (search *world-protected-folders-hook* source))
+           (autolith::snapshot-write-text init (concatenate 'string source *world-protected-folders-hook*) :mode #o600))
+         (with-standard-io-syntax
+           (autolith::snapshot-write-text data (format nil "~S~%" updated) :mode #o600))))))
+  nil)
 
 
 ;;;; -- Channel Tree --

@@ -208,20 +208,50 @@ of a thing. Empty tabs contain a short note."
 
 ;;;; -- Output --
 
-(-> panel-show-protected-folders (workbench) null)
-(defun panel-show-protected-folders (workbench)
-  "Explain how to configure Autolith's best-effort folder denylist."
-  (workbench-show-panel
-   workbench "Protected folders"
-   (list (panel--line "Autolith 0.69.3 and later can refuse paths passed directly to native tools, including in Full access mode."
-                     :style (text-style ':small))
-         (panel--line "This is best-effort protection, not an OS sandbox. It does not confine arbitrary shell commands, Lisp forms, indexed search, or external MCP servers."
-                     :style (text-style ':small))
-         (panel--line "To change the list, edit your trusted init file and restart the world server. Use absolute folder paths or paths starting with ~/."
-                     :style (text-style ':small))
-         (make-code-block (world-user-init-file (workbench-world workbench)) :label "User init file" :margin-bottom 8)
-         (let ((example "(pushnew \"~/Private/\" autolith::*tool-path-blacklist* :test #'equal)"))
-           (make-code-block example :spans (code-spans example "lisp") :label "Example"))))
+(-> panel-show-protected-folders (workbench &key (:changed-p boolean) (:report (or null string))) null)
+(defun panel-show-protected-folders (workbench &key changed-p report)
+  "Show the folders managed from AUI and controls to add or remove them."
+  (let ((world (workbench-world workbench)))
+    (labels ((change (directory &key remove-p)
+               (handler-case
+                   (progn
+                     (world-change-protected-folder world directory :remove-p remove-p)
+                     (panel-show-protected-folders workbench :changed-p t))
+                 (error (condition)
+                   (panel-show-protected-folders workbench :changed-p changed-p :report (condition-report condition))))))
+      (workbench-show-panel
+       workbench "Protected folders"
+       (append
+        (when report
+          (list (panel--line report :style (text-style ':small :color *red*))))
+        (if (or (workbench-demo-p workbench) (world-protected-folders-supported-p))
+            (handler-case
+                (let ((folders (unless (workbench-demo-p workbench) (world-protected-folders world))))
+                  (append
+                   (list (make-instance 'button-block
+                                        :identifier    ':add-protected-folder
+                                        :label         "Add folder…"
+                                        :margin-bottom 14
+                                        :action        (lambda ()
+                                                         (let ((directory (lightfast:choose-directory
+                                                                           :title       "Add protected folder"
+                                                                           :preset-path (workbench-directory workbench))))
+                                                           (when directory (change directory))))))
+                   (when changed-p
+                     (list (panel--line "Saved. Restart Autolith to apply the changes." :style (text-style ':small))))
+                   (if folders
+                       (loop for folder in folders
+                             collect (let ((directory folder))
+                                       (panel--card
+                                        (list (panel--line directory :style (text-style ':small))
+                                              (make-instance 'button-block
+                                                             :identifier (list ':remove-protected-folder directory)
+                                                             :label      "Remove"
+                                                             :action     (lambda () (change directory :remove-p t)))))))
+                       (panel--empty "No folders added."))))
+              (error (condition)
+                (panel--empty (condition-report condition))))
+            (panel--empty "Update Autolith to manage protected folders."))))))
   nil)
 
 (-> panel-show-output (workbench string string) null)
