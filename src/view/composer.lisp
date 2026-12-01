@@ -146,10 +146,11 @@ missing, for example, if a provider cannot be reached."
         (workbench-pick workbench choices
                         (lambda (selection)
                           (destructuring-bind (model provider) selection
-                            (workbench-submit workbench
-                                              (if provider
-                                                  (format nil "(model ~S :provider ~S)" model provider)
-                                                  (format nil "(model ~S)" model)))))
+                            ;; The picker already chose a model. Do not open the terminal effort picker.
+                            (workbench-submit
+                             workbench
+                             (format nil "(let ((autolith::*application-command-interactive-p* nil)) (model ~S~@[ :provider ~S~]))"
+                                     model provider))))
                         :title "Model")))
   nil)
 

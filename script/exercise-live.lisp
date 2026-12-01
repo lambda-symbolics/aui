@@ -310,7 +310,7 @@ not be changed by the exercise."
 
 (-> exercise-live--prepare (string integer) null)
 (defun exercise-live--prepare (root port)
-  "Register the mock model on PORT as the only provider of the world under ROOT. The API key of the provider is fake."
+  "Register two mock providers on PORT in the world under ROOT."
   (let* ((configuration (autolith::configuration-create :immutable-p t :defer-provider-validation-p t))
          (init          (merge-pathnames "init.lisp" (autolith::config :config-root configuration)))
          (keys          (autolith::configuration-api-keys-path configuration)))
@@ -324,13 +324,15 @@ not be changed by the exercise."
       (write-line (installation-program) stream))
     (ensure-directories-exist init)
     (with-open-file (stream init :direction ':output :if-exists ':supersede)
-      (format stream "(register-openai-compatible-provider~% :name        \"mock\"~% :description \"The live exercise's model\"~% :endpoint    \"http://127.0.0.1:~D/v1/chat/completions\"~% :models      '(\"mock-1\"))~%"
-              port)
+      (loop for (provider model) in '(("mock" "mock-1") ("mock-alt" "mock-2"))
+            do (format stream "(register-openai-compatible-provider~% :name        ~S~% :description \"A provider for the live exercise\"~% :endpoint    \"http://127.0.0.1:~D/v1/chat/completions\"~% :models      '(~S))~%"
+                       provider port model))
       (write-line "(setf (config :cache-miss-notices-p) t)" stream))
     (ensure-directories-exist keys)
-    (autolith::api-key-credential-manager-save-key
-     (autolith::api-key-credential-manager-create :provider-name "mock" :pathname keys)
-     "a-key-that-opens-nothing"))
+    (dolist (name '("mock" "mock-alt"))
+      (autolith::api-key-credential-manager-save-key
+       (autolith::api-key-credential-manager-create :provider-name name :pathname keys)
+       "a-key-that-opens-nothing")))
   nil)
 
 
@@ -446,6 +448,31 @@ not be changed by the exercise."
              (main--settle workbench 1)
              (exercise-expect "the model of the channel is the model given on the command line"
                               (search "mock-1" (or (workbench-model workbench) "")))
+             (loop for selection in '(("mock-2" "mock-alt") ("mock-1" "mock"))
+                   for model = (first selection)
+                   do (composer--choose-model workbench)
+                      (let ((choice (find selection (composer--model-choices workbench) :test #'equal :key #'choice-value)))
+                        (when choice
+                          (overlay-choose workbench choice))
+                        (exercise-expect
+                         "the model picker changes providers"
+                         (and choice
+                              (exercise-live--until workbench
+                                                    (lambda ()
+                                                      (search model (or (workbench-model workbench) "")))
+                                                    :seconds 5)))))
+             (main--settle workbench 0.5)
+             (exercise-expect
+              "switching models does not abort in the terminal effort picker"
+              (flet ((effort-error-p (text)
+                       (and text (search "Usage: (effort" text))))
+                (and (notany (lambda (entry)
+                               (or (effort-error-p (notice-entry-text entry))
+                                   (effort-error-p (notice-entry-body entry))))
+                             (exercise-live--entries workbench 'notice-entry))
+                     (notany (lambda (entry)
+                               (effort-error-p (output-entry-text entry)))
+                             (exercise-live--entries workbench 'output-entry)))))
              ;; A turn that is watched while it streams.
              (exercise-live--type workbench "Tell me about the bridge, slowly" #xff0d)
              (exercise-expect "pressing Enter sends the message, and the agent starts to work"
