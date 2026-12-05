@@ -792,13 +792,13 @@ not be changed by the exercise."
              (let* ((world (workbench-world workbench))
                     (peer  (autolith::world-client-open (world-configuration world) :directory directory
                                                         :new-p t :attach-expected-p nil)))
-               (exercise-expect "a channel opened elsewhere appears beside the current channel after reconnect"
-                                (exercise-live--until workbench
-                                                      (lambda ()
-                                                        (and (exercise-live--current-p workbench)
-                                                             (find peer (sidebar-entries workbench) :test #'equal
-                                                                   :key                                   (lambda (row) (getf row :id)))))
-                                                      :seconds 60)))
+                (exercise-expect "the sidebar catalogue includes a channel opened elsewhere after reconnect"
+                                 (exercise-live--until workbench
+                                                       (lambda ()
+                                                         (and (exercise-live--current-p workbench)
+                                                              (find peer (world-channel-rows world) :test #'equal
+                                                                    :key                                  (lambda (row) (getf row :id)))))
+                                                       :seconds 60)))
              ;; Deleting the channel closes it and removes it from the world.
              (let ((channel (workbench-channel workbench)))
                (workbench-delete-channel workbench channel)

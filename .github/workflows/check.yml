@@ -10,8 +10,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  AUTOLITH_REF: v0.67.66
-  AUTOLITH_SOURCE_REF: a4c75aa251dc70eedbf3022f8646b3811291d87c
+  AUTOLITH_REF: v0.74.0
+  AUTOLITH_SOURCE_REF: 3d3e495f85b32e5670874ccba464e36276615a59
 
 jobs:
   macos-release:
