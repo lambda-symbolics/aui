@@ -149,6 +149,7 @@
     :serial t
     :components
     ((:file "transcript-tests")
+     (:file "preview-tests")
      (:file "markdown-tests")
      (:file "records-tests")
      (:file "history-tests")
@@ -159,7 +160,6 @@
      (:file "tool-jobs-tests")
      (:file "tool-mcp-tests")
      (:file "links-tests")
-     (:file "preview-tests")
      (:file "launch-tests"))))
   :perform     (asdf:test-op (operation component)
                  (declare (ignore operation component))
