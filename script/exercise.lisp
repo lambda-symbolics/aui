@@ -288,14 +288,19 @@
                               (<= (+ (region-x last) (region-width last)) (stage-width stage)))))
       (stage-resize stage 1200 800)
       (setf (workbench-approval workbench) nil)
-      ;; Completion.
-      (setf (composer-text workbench) "(st")
+      ;; Pair an opening paren, then complete a command inside the pair.
+      (setf (composer-text workbench) "")
+      (window--editor-key workbench (make-key-event :code (char-code #\9) :text "("))
+      (exercise-expect "typing an opening paren leaves the caret inside the pair"
+                       (and (string= "()" (composer-text workbench)) (= 1 (composer--caret workbench))))
+      (composer--insert workbench (composer--caret workbench) "st")
       (exercise--draw workbench)
-      (exercise-expect "commands are offered after an opening parenthesis"
+      (exercise-expect "commands are offered inside the pair"
                        (equal '("(status") (mapcar #'completion-label (completion-current workbench))))
-      (completion-key workbench (make-key-event :code #xff09))
-      (exercise-expect "pressing Tab accepts the offered command" (string= "(status)" (composer-text workbench)))
+      (window--editor-key workbench (make-key-event :code #xff09))
+      (exercise-expect "pressing Tab completes the command" (string= "(status)" (composer-text workbench)))
       (setf (composer-text workbench) "/st")
+      (composer--move workbench 3)
       (exercise--draw workbench)
       (exercise-expect "nothing is offered after a slash" (null (completion-current workbench)))
       ;; Sending. The demonstration has no channel, so a notice is shown.

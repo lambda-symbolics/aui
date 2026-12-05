@@ -13,13 +13,13 @@
   (fiveam:is (eql (char "[]" 1) (composer--closing-brace (char "[]" 0))))
   (fiveam:is (eql (char "{}" 1) (composer--closing-brace (char "{}" 0))))
   (fiveam:is (null (composer--closing-brace (char "()" 1))))
-    (fiveam:is (null (composer--closing-brace #\a))))
+  (fiveam:is (null (composer--closing-brace #\a))))
 
 (fiveam:test an-odd-run-of-backslashes-escapes-a-brace
   (fiveam:is (composer--escaped-p "\\" 1))
   (fiveam:is (not (composer--escaped-p "(" 0)))
   (fiveam:is (not (composer--escaped-p "a(" 1)))
-    (fiveam:is (not (composer--escaped-p "\\\\" 2))))
+  (fiveam:is (not (composer--escaped-p "\\\\" 2))))
 
 (fiveam:test an-open-brace-pairs-anywhere-in-a-draft
   (fiveam:is (eq :pair (composer--brace-step "" 0 (char "()" 0))))
@@ -29,9 +29,9 @@
 
 (fiveam:test a-brace-under-the-caret-is-stepped-over
   (fiveam:is (eq :step (composer--brace-step "(cwd)" 4 (char "()" 1))))
-    (fiveam:is (eq :pair (composer--brace-step "(cwd)" 0 (char "()" 0))))
-    (fiveam:is (eq :step (composer--brace-step "[]" 1 (char "[]" 1))))
-    (fiveam:is (eq :step (composer--brace-step "{}" 1 (char "{}" 1)))))
+  (fiveam:is (eq :pair (composer--brace-step "(cwd)" 0 (char "()" 0))))
+  (fiveam:is (eq :step (composer--brace-step "[]" 1 (char "[]" 1))))
+  (fiveam:is (eq :step (composer--brace-step "{}" 1 (char "{}" 1)))))
 
 (fiveam:test a-brace-with-none-under-the-caret-is-inserted
   (fiveam:is (null (composer--brace-step "(cwd" 4 (char "()" 1))))
