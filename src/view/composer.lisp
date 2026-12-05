@@ -10,6 +10,7 @@
 
 (defparameter *composer-toolbar-height* 34
   "The height of the row of chips and the send button.")
+
 (defparameter *composer-preview-height* 20
   "The height of the row that previews the command named by the draft.")
 
@@ -76,6 +77,7 @@ A step past the newest text empties the composer."
     (max *composer-line-height*
          (min (* *composer-maximum-lines* *composer-line-height*) height))))
 
+
 ;;;; -- Command Preview --
 
 ;;; A draft that names a command says so under the editor. The preview explains
@@ -134,11 +136,11 @@ The command is set as code in the ink of code among prose, and its description
 follows in the meta ink. A command that needs the terminal says so in amber."
   (let ((preview (composer-draft-preview workbench)))
     (when preview
-      (let* ((code    (text-style ':label-bold :color *blue*))
-             (meta    (text-style ':meta))
-             (caveat  (text-style ':meta :color *amber*))
-             (limit   (+ x width))
-             (cursor  x))
+      (let* ((code   (text-style ':label-bold :color *blue*))
+             (meta   (text-style ':meta))
+             (caveat (text-style ':meta :color *amber*))
+             (limit  (+ x width))
+             (cursor x))
         (labels ((draw (text style)
                    (let ((room (max 0 (- limit cursor))))
                      (when (plusp room)
@@ -471,15 +473,15 @@ of a line, Ctrl-K is left unused, so that it can open the list of commands."
                                  (composer--choose-mode workbench :x chip-x :y (- chip-y 4)))
                       :tooltip (and mode (third mode))))))
       ;; Draw the preview of the command that the draft names, under the editor.
-      (when (plusp (composer-preview-height workbench))
-        (destructuring-bind (editor-x editor-y editor-width editor-height)
-            (composer-editor-box workbench :x x :y y :width width :height height)
-          (declare (ignore editor-x editor-width))
-          (composer-paint-preview workbench
-                                  :x      (+ x 12)
-                                  :y      (+ editor-y editor-height 2)
-                                  :width  (- width 24)
-                                  :height *composer-preview-height*)))
+    (when (plusp (composer-preview-height workbench))
+      (destructuring-bind (editor-x editor-y editor-width editor-height)
+          (composer-editor-box workbench :x x :y y :width width :height height)
+        (declare (ignore editor-x editor-width))
+        (composer-paint-preview workbench
+                                :x      (+ x 12)
+                                :y      (+ editor-y editor-height 2)
+                                :width  (- width 24)
+                                :height *composer-preview-height*)))
     ;; Draw the send button, or the stop button while the agent works. The
     ;; distance to the right edge is the same as the distance to the bottom.
     (let ((button-x (- (+ x width) 32 8)))
