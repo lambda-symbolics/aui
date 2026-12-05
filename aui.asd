@@ -3,7 +3,7 @@
 (asdf:defsystem #:aui/toolkit
   :description "Shared drawing and input controls for AUI and Unslop."
   :author      "Lambda Symbolics"
-  :license     "MIT"
+  :license     "COLL-Attribution"
   :depends-on  (#:lightfast
                 #:serapeum)
   :serial      t
@@ -30,7 +30,7 @@
 (asdf:defsystem #:aui
   :description "A native graphical client for Autolith."
   :author      "Lambda Symbolics"
-  :license     "MIT"
+  :license     "COLL-Attribution"
   :depends-on  (#:aui/toolkit
                 #:autolith
                 #:sito
@@ -91,7 +91,7 @@
 (asdf:defsystem #:aui/unslop
   :description "An editor for prose in Common Lisp source files."
   :author      "Lambda Symbolics"
-  :license     "MIT"
+  :license     "COLL-Attribution"
   :depends-on  (#:aui/toolkit
                 #:sb-posix)
   :serial      t

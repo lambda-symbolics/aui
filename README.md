@@ -75,3 +75,7 @@ script/run --demo --size 1400x900 --shot /tmp/aui.png
 ```
 
 Read [AGENTS.md](AGENTS.md) before you change AUI.
+
+## License
+
+AUI and Unslop are licensed under COLL-Attribution. See [LICENSE.lisp](LICENSE.lisp) for the terms.
