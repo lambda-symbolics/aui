@@ -118,6 +118,19 @@ The label is the title, or the name of the agent, or the readable identifier."
                 (sidebar-entries workbench))
        t))
 
+(-> sidebar--rename (workbench list) null)
+(defun sidebar--rename (workbench entry)
+  "Ask for a new name for the agent of the channel ENTRY and submit the rename there."
+  (let ((identifier (getf entry :id)))
+    (workbench-ask workbench "Rename the agent"
+                   (lambda (name)
+                     (let ((name (string-trim '(#\Space #\Tab) name)))
+                       (when (plusp (length name))
+                         (workbench-tell workbench identifier (format nil "(rename ~S)" name)))))
+                   :note    "The name of the agent in @mentions."
+                   :initial (or (getf entry :name) "")))
+  nil)
+
 (-> sidebar--channel-menu (workbench list) null)
 (defun sidebar--channel-menu (workbench entry)
   "Open the menu of the channel ENTRY at the pointer, and do the chosen action."
@@ -134,6 +147,8 @@ The label is the title, or the name of the agent, or the readable identifier."
                                                 (lambda (text)
                                                   (when (plusp (length (string-trim " " text)))
                                                     (workbench-tell workbench identifier text))))))
+           (make-choice :label "Rename…"
+                        :value (lambda () (sidebar--rename workbench entry)))
            (make-choice :label "Copy identifier"
                         :value (lambda () (lightfast:copy-text identifier)))
            (make-choice)

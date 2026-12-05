@@ -27,15 +27,16 @@
   "Find IDENTIFIER in WORKBENCH's latest drawing."
   (stage--find-region (workbench-stage workbench) identifier))
 
-(-> exercise--click (workbench t) boolean)
-(defun exercise--click (workbench identifier)
-  "Click the center of IDENTIFIER, if it exists."
+(-> exercise--click (workbench t &key (:button integer)) boolean)
+(defun exercise--click (workbench identifier &key (button 1))
+  "Click the center of IDENTIFIER with BUTTON, if the region exists."
   (let ((region (exercise--region workbench identifier))
         (stage  (workbench-stage workbench)))
     (when region
-      (let ((position (format nil "~D ~D 1 0 0 0"
+      (let ((position (format nil "~D ~D ~D 0 0 0"
                               (+ (region-x region) (floor (region-width region) 2))
-                              (+ (region-y region) (floor (region-height region) 2)))))
+                              (+ (region-y region) (floor (region-height region) 2))
+                              button)))
         (stage--pointer stage ':move position)
         (stage--pointer stage ':push position)
         (stage--pointer stage ':release position))

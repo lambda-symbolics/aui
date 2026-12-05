@@ -408,6 +408,41 @@ not be changed by the exercise."
     (uiop:run-program (list "kill" "-KILL" (princ-to-string pid))))
   nil)
 
+(-> exercise-live--rename (workbench string) null)
+(defun exercise-live--rename (workbench target)
+  "Rename the sidebar channel TARGET while another channel is open."
+  (let* ((current (workbench-channel workbench))
+         (name    "renamed-from-sidebar")
+         (row     (find target (world-channel-rows (workbench-world workbench)) :test #'equal
+                        :key                                                          (lambda (entry) (getf entry :id)))))
+    (window-show-sidebar workbench t)
+    (setf (workbench-filter workbench) (channel-display-name target))
+    (exercise--draw workbench)
+    (when (exercise--click workbench (list ':channel target) :button 3)
+      (exercise-live--picture workbench "live-sidebar-rename")
+      (let* ((menu   (workbench-overlay workbench))
+             (choice (and menu (find "Rename…" (overlay-choices menu) :test #'equal :key #'choice-label))))
+        (when choice
+          (overlay-choose workbench choice))))
+    (let ((prompt (workbench-overlay workbench)))
+      (exercise-expect "right-click Rename prefills the name of the clicked channel"
+                       (and (getf row :name)
+                            prompt (eq (overlay-kind prompt) ':prompt)
+                            (equal (getf row :name) (overlay-query prompt))))
+      (when (and prompt (eq (overlay-kind prompt) ':prompt))
+        (setf (overlay-query prompt) name)
+        (overlay-accept workbench)))
+    (exercise-expect "Rename updates the clicked channel without switching to it"
+                     (exercise-live--until
+                      workbench
+                      (lambda ()
+                        (and (equal current (workbench-channel workbench))
+                             (some (lambda (entry)
+                                     (and (equal target (getf entry :id))
+                                          (equal name (getf entry :name))))
+                                   (world-channel-rows (workbench-world workbench))))))))
+  nil)
+
 (-> exercise-live-run () integer)
 (defun exercise-live-run ()
   "Exercise live turns against the mock model. Returns the number of failed expectations."
@@ -772,7 +807,8 @@ not be changed by the exercise."
                                                    (equal "" (composer-text picker))
                                                    (= 1 (count text (exercise-live--entries picker 'user-entry)
                                                                :key #'user-entry-text :test #'equal))))))
-                          (exercise-live--picture picker "live-picker-first-message")))
+                          (exercise-live--picture picker "live-picker-first-message")
+                          (exercise-live--rename picker channel)))
                    (workbench-close picker))
                  (world-stop-server world))
                (exercise--draw workbench)
