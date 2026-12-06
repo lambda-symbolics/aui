@@ -150,6 +150,26 @@ The estimated height of an entry is equal to the real height."
     (let ((failure (second (box-block-children (entries--tool-detail entry)))))
       (fiveam:is (search "2" (paragraph-text (text-block-paragraph failure)))))))
 
+(fiveam:test expanded-lisp-input-uses-the-terminal-source-layout
+  (let* ((sources    (list "(loop for file in (directory \"src/**/*.lisp\") for text = (uiop:read-file-string file) when (search \"defun\" text) collect (list file (length text)) finally (return :done))"
+                           (format nil "(loop for n below 3~%      collect n)")
+                           "(list #| a (nested #| comment |#) |# #'absent-package:item #.(error \"display only\") #\\( #1=(shared) #1#) ; trailing (("
+                           "(loop for n below 10 collect (list n"
+                           "(list :extra))"))
+         (diagnostic (format nil "(loop   diagnostic)~%  unmatched ("))
+         (entry      (make-instance 'tool-entry :name "lisp.eval" :status ':failed
+                                    :arguments (list (cons "forms" sources)) :output diagnostic))
+         (blocks     (box-block-children (entries--tool-detail entry))))
+    (fiveam:is (equal sources (lisp-source-block-sources (first blocks))))
+    (dolist (columns '(36 100 200))
+      (fiveam:is (string= (format nil "~{~A~^~%~}"
+                                 (mapcar (lambda (source)
+                                           (clinedi:lisp-source-layout source (min columns autolith::*application-lisp-input-columns*)))
+                                         sources))
+                         (lisp-source--layout (lisp-source-block-sources (first blocks)) columns))))
+    (fiveam:is (equal (list "Failed" diagnostic)
+                      (mapcar (lambda (leaf) (paragraph-text (first leaf))) (block-leaves (second blocks)))))))
+
 (fiveam:test a-protected-folder-refusal-is-distinguished-from-other-tool-failures
   (let* ((report "resource.read failed: Path /example/private/notes.txt is denied by the folder blacklist.")
          (entry  (make-instance 'tool-entry :name "resource.read" :status ':failed :output report))

@@ -332,18 +332,15 @@ Removed lines are red and added lines are green."
              (uiop:string-prefix-p "self." name))
          t)))
 
-(-> entries--lisp-source (tool-entry) (values (or null string) (or null string)))
-(defun entries--lisp-source (entry)
-  "Return the Lisp source of the tool call ENTRY and the name of the argument that contains it.
-
-The source has one form on each line, and long one-line forms are laid out on
-several lines. Return NIL twice if the call has no Lisp source."
+(-> entries--lisp-sources (tool-entry) (values list (or null string)))
+(defun entries--lisp-sources (entry)
+  "Return the original Lisp source strings of ENTRY and their argument name."
   (loop for name in *lisp-argument-names*
         for value = (entries--argument entry name)
         when value
-          do (return (values (lisp-format (if (and (listp value) (every #'stringp value))
-                                              (format nil "~{~A~^~%~}" value)
-                                              (entries--value-text value)))
+          do (return (values (if (and (listp value) (every #'stringp value))
+                                 value
+                                 (list (entries--value-text value)))
                              name))
         finally (return (values nil nil))))
 
@@ -505,8 +502,8 @@ command, Lisp source, a diff or a list of arguments."
          (old-text  (entries--argument entry "old-text" "old_text" "old"))
          (new-text  (entries--argument entry "new-text" "new_text" "new" "content")))
     (multiple-value-bind (source source-name) (if (entries--lisp-tool-p entry)
-                                                  (entries--lisp-source entry)
-                                                  (values nil nil))
+                                                (entries--lisp-sources entry)
+                                                (values nil nil))
       (let* ((parameters (unless command
                            (remove-if (lambda (pair)
                                         (or (equal (first pair) source-name)
@@ -528,7 +525,7 @@ command, Lisp source, a diff or a list of arguments."
                ((stringp command)
                 (list (make-text-block (code-spans command "bash") :style (text-style ':code) :margin-bottom 6)))
                (source
-                (list (make-text-block (code-spans source "lisp") :style (text-style ':code) :margin-bottom 6)))
+                (list (make-lisp-source-block source)))
                ((and (equal (tool-entry-name entry) "fs.edit") (or (stringp old-text) (stringp new-text)))
                 (let* ((path (entries--argument entry "path" "uri"))
                        (old  (if (stringp old-text) old-text ""))

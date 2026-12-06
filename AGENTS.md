@@ -27,8 +27,8 @@ is missing, ask for it upstream. Do not edit the Autolith checkout.
 
 ## Layout
 
-- `src/model/`: transcript data, the event queue, Markdown, Lisp formatting
-  and local preferences. Keep this code independent of Autolith and the display.
+- `src/model/`: transcript data, the event queue, Markdown and local preferences.
+  Keep this code independent of Autolith and the display.
 - `src/client/`: world connections, sessions, history and launch options.
   Convert Autolith records and live events to transcript entries here.
 - `src/ui/`: shared Lightfast drawing and input controls.

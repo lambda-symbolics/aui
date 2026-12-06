@@ -33,6 +33,7 @@
   :license     "COLL-Attribution"
   :depends-on  (#:aui/toolkit
                 #:autolith
+                #:clinedi
                 #:sito
                 #:bordeaux-threads)
   :serial      t
@@ -45,8 +46,7 @@
       :components
       ((:file "transcript")
        (:file "events")
-       (:file "markdown")
-       (:file "lisp-format")))
+       (:file "markdown")))
      (:module "client"
       :serial t
       :components
@@ -64,6 +64,7 @@
       :serial t
       :components
       ((:file "prose")
+       (:file "lisp-source")
        (:file "entries")
        (:file "tool-evaluation")
        (:file "tool-files")
