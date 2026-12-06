@@ -86,7 +86,7 @@
                  (append (when (eq tag ':job-cancel)
                            (list (job-view--heading (if (getf fields :accepted-p) "Cancellation requested" "Cancellation not accepted"))))
                          (list row)
-                         (when report (list (make-code-block (entries--preview report :lines 40))))))))))
+                         (when report (list (entries--output-block (entries--preview report :lines 40))))))))))
         (:job-list
          (when (string= name "job.list")
            (let* ((jobs   (getf fields :jobs ':missing))

@@ -10,9 +10,9 @@
 
 (-> file-test--texts (tool-entry) list)
 (defun file-test--texts (entry)
-  "Return the displayed and copyable text of each expanded block for ENTRY."
+  "Return the body text of each expanded block for ENTRY."
   (loop for block in (entries--file-tool-blocks entry)
-        collect (paragraph-text (code-block-paragraph block))))
+        collect (paragraph-text (first (first (last (block-leaves block)))))))
 
 (fiveam:test a-read-uses-its-retained-window
   (let* ((entry (make-instance 'tool-entry :name "resource.read" :status ':completed
@@ -21,6 +21,7 @@
                                                             :lines    ((10 "02AC" "(print :hello)"))
                                                             :elisions ("1-9 before")))))
          (texts (file-test--texts entry)))
+    (fiveam:is (typep (first (entries--file-tool-blocks entry)) 'code-block))
     (fiveam:is (= 1 (length texts)))
     (fiveam:is (search "10  (print :hello)" (first texts)))
     (fiveam:is (search "1-9 before" (first texts)))
@@ -30,6 +31,7 @@
 (fiveam:test a-failed-read-displays-the-retained-cause
   (let ((entry (make-instance 'tool-entry :name "resource.read" :status ':failed
                               :output "read failed" :details '(:resource-read (:cause "File not found.")))))
+    (fiveam:is (typep (first (entries--file-tool-blocks entry)) 'box-block))
     (fiveam:is (equal '("File not found.") (file-test--texts entry)))))
 
 (fiveam:test a-search-retains-headings-context-and-metadata

@@ -236,11 +236,12 @@ The sequence number of the record is SEQUENCE, and the wire JSON is WIRE-JSON."
                                            :output  "legacy"
                                            :details details)))
     (let ((tool (transcript-last (projector-transcript projector))))
-      (flet ((result-text ()
-               (paragraph-text (code-block-paragraph (first (entries--result-blocks tool (tool-entry-output tool)))))))
-        (fiveam:is (string= "hello world" (result-text)))
+      (flet ((result-lines ()
+               (mapcar (lambda (leaf) (paragraph-text (first leaf)))
+                       (block-leaves (first (entries--result-blocks tool (tool-entry-output tool)))))))
+        (fiveam:is (equal '("stdout" "hello world") (result-lines)))
         (tool-entry-settle tool :success-p t :output "legacy")
-        (fiveam:is (string= "legacy" (result-text)))))))
+        (fiveam:is (equal '("legacy") (result-lines)))))))
 (fiveam:test a-presented-reasoning-summary-is-a-thought-shown-once
     (with-test-projector (transcript projector)
      (projector-apply projector (list ':reasoning :delta "**Checking model limit defaults**"))
@@ -311,6 +312,16 @@ The sequence number of the record is SEQUENCE, and the wire JSON is WIRE-JSON."
     (let ((entry (transcript-entry transcript 0)))
       (fiveam:is (string= "/cache" (output-entry-invocation entry)))
       (fiveam:is (search "example output" (output-entry-text entry))))))
+
+(fiveam:test command-output-is-selectable-without-a-code-frame
+  (with-test-projector (transcript projector)
+    (let ((text (format nil "ready~%  *literal*~%```lisp~%(not-a-code-block)~%```")))
+      (setf (projector-invocation projector) "(status)")
+      (projector-apply projector (list ':present :text text))
+      (let ((block (first (entry-blocks (transcript-entry transcript 0) (constantly nil)))))
+        (fiveam:is (not (box-block-frame-p block)))
+        (fiveam:is (equal (list "(status)" text)
+                          (mapcar (lambda (leaf) (paragraph-text (first leaf))) (block-leaves block))))))))
 (fiveam:test a-wrapped-reasoning-summary-is-unwrapped
   (fiveam:is (string= (format nil "Planning the deadline capture~2%Checking Lisp apropos")
                       (projector--reasoning-summary

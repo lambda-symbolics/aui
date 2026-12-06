@@ -105,13 +105,16 @@ The estimated height of an entry is equal to the real height."
       (transcript-append (document-transcript document) entry)
       (funcall (row-block-action (third (box-block-children (second (document--entry-blocks document entry))))))
       (let ((fields (first (last (box-block-children (entries--tool-detail entry))))))
-        (fiveam:is (search "Linux" (paragraph-text (code-block-paragraph fields))))))))
+        (fiveam:is (some (lambda (leaf) (search "Linux" (paragraph-text (first leaf)))) (block-leaves fields)))))))
 
 (fiveam:test a-failed-plan-shows-the-error-instead-of-a-checklist
   (let* ((entry  (make-instance 'tool-entry :name "plan.update" :status ':failed :expanded-p t
                                 :output "Unknown step."))
          (detail (second (entry-blocks entry (constantly nil)))))
-    (fiveam:is (equal "Unknown step." (paragraph-text (code-block-paragraph (first (box-block-children detail))))))))
+    (let ((report (first (box-block-children detail))))
+      (fiveam:is (not (box-block-frame-p report)))
+      (fiveam:is (equal '("Failed" "Unknown step.")
+                        (mapcar (lambda (leaf) (paragraph-text (first leaf))) (block-leaves report)))))))
 
 (fiveam:test bounded-tool-output-retains-the-final-diagnostic
   (let* ((message (format nil "Start~%~A~%Disk full" (make-string 20000 :initial-element #\a)))
@@ -142,7 +145,7 @@ The estimated height of an entry is equal to the real height."
          (blocks (box-block-children (entries--tool-detail entry))))
     (fiveam:is (= 2 (length blocks)))
     (fiveam:is (equal "make test" (paragraph-text (text-block-paragraph (first blocks)))))
-    (fiveam:is (equal "ok" (paragraph-text (code-block-paragraph (second blocks)))))
+    (fiveam:is (equal "ok" (paragraph-text (text-block-paragraph (second blocks)))))
     (setf (tool-entry-status entry) ':failed (getf (tool-entry-details entry) :exit-code) 2)
     (let ((failure (second (box-block-children (entries--tool-detail entry)))))
       (fiveam:is (search "2" (paragraph-text (text-block-paragraph failure)))))))

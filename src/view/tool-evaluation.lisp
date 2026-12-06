@@ -43,8 +43,9 @@
         (flet ((section (label text &key lisp-p)
                  (when (portable-string text)
                    (let ((shown (evaluation--preview text)))
-                     (make-code-block shown :label label :margin-bottom 8
-                                      :spans (and lisp-p (code-spans shown "lisp")))))))
+                     (entries--output-block shown
+                                            :label label
+                                            :spans (and lisp-p (code-spans (text-clean shown) "lisp")))))))
           (remove nil
                   (list (section "condition" (getf sections :condition))
                         (section (if (equal (tool-entry-name entry) "lisp.describe") "description" "output")

@@ -37,4 +37,4 @@
          (entry  (make-instance 'tool-entry :name "job.get" :status ':completed :details (list ':job-get :job job)))
          (blocks (entries--job-tool-blocks entry)))
     (fiveam:is (search "failed" (paragraph-text (text-block-paragraph (first blocks)))))
-    (fiveam:is (equal "Disk full" (paragraph-text (code-block-paragraph (second blocks)))))))
+    (fiveam:is (equal "Disk full" (paragraph-text (text-block-paragraph (second blocks)))))))

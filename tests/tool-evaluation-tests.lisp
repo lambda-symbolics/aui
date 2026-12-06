@@ -12,7 +12,7 @@
   (flet ((sections (name status details)
            (loop for block in (entries--evaluation-result-blocks
                                (make-instance 'tool-entry :name name :status status :details details))
-                 collect (list (code-block-label block) (paragraph-text (code-block-paragraph block))))))
+                 collect (mapcar (lambda (leaf) (paragraph-text (first leaf))) (block-leaves block)))))
     (fiveam:is (equal '(("description" "(printed, not Lisp)"))
                       (sections "lisp.describe" ':completed
                                 '(:evaluation (:output "(printed, not Lisp)" :values "")))))

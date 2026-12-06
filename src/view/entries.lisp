@@ -347,16 +347,25 @@ several lines. Return NIL twice if the call has no Lisp source."
                              name))
         finally (return (values nil nil))))
 
-(-> entries--lisp-output (string) string)
-(defun entries--lisp-output (text)
-  "Return TEXT, the output of a Lisp tool, with each long one-line form laid out on several lines."
-  (format nil "~{~A~^~%~}"
-          (mapcar (lambda (line)
-                    (let ((trimmed (string-left-trim '(#\Space) line)))
-                      (if (and (plusp (length trimmed)) (find (char trimmed 0) "(#'"))
-                          (lisp-format line)
-                          line)))
-                  (markdown-lines text))))
+(-> entries--output-block (string &key (:label (or null string)) (:spans list) (:indent integer)
+                                       (:margin-top integer) (:margin-bottom integer))
+    flow-block)
+(defun entries--output-block (text &key label spans (indent 0) (margin-top 0) (margin-bottom 8))
+  "Return selectable output without a code frame or copy button. Use SPANS instead of TEXT if supplied."
+  (let ((body (make-instance 'text-block
+                             :paragraph (make-paragraph (or spans (list (make-span text nil)))
+                                                        :style (text-style ':code) :wrap ':anywhere)
+                             :indent    indent)))
+    (cond (label
+           (make-instance 'box-block
+                          :children (append (list (make-text-block (list (make-span label nil))
+                                                                   :style (text-style ':meta-bold) :indent indent :margin-bottom 2))
+                                            (when (or spans (plusp (length text))) (list body)))
+                          :frame-p nil :padding-x 0 :padding-y 0
+                          :margin-top margin-top :margin-bottom margin-bottom))
+          (t
+           (setf (block-margin-top body) margin-top (block-margin-bottom body) margin-bottom)
+           body))))
 
 (-> entries--result-blocks (tool-entry string) list)
 (defun entries--result-blocks (entry output)
@@ -378,16 +387,12 @@ several lines. Return NIL twice if the call has no Lisp source."
                                      (and (or (getf details :timed-out-p) (getf log :timed-out-p)) "timed out")
                                      (and (or (getf details :cancelled-p) (getf log :cancelled-p)) "cancelled")
                                      (and (getf details :capture-diagnostic) (format nil "capture: ~A" (getf details :capture-diagnostic))))))
-         (lisp-p   (and (not (eq (tool-entry-status entry) ':failed))
-                        (member (tool-entry-name entry) '("lisp.eval" "self.eval" "lisp.source") :test #'equal))))
+         (source-p (and (eq (tool-entry-status entry) ':completed) (equal (tool-entry-name entry) "lisp.source"))))
     (flet ((block-for (text label)
-             (let ((shown (entries--preview (if lisp-p (entries--lisp-output text) text)
-                                            :lines *output-open-lines*)))
-               (make-code-block shown :label label :margin-bottom 8
-                                :spans (cond (lisp-p
-                                              (code-spans shown "lisp"))
-                                             ((patch-p shown)
-                                              (patch-spans shown)))))))
+             (let ((shown (entries--preview text :lines *output-open-lines*)))
+               (if source-p
+                   (make-code-block shown :label "Source" :margin-bottom 8 :spans (code-spans shown "lisp"))
+                   (entries--output-block shown :label label)))))
       (append (when status (list (make-text-block (list (make-span (format nil "~{~A~^ · ~}" status) nil))
                                                   :style         (text-style ':label-bold :color (if (eq (tool-entry-status entry) ':failed) *red* *ink*))
                                                   :margin-bottom 6)))
@@ -408,7 +413,7 @@ several lines. Return NIL twice if the call has no Lisp source."
                                                  (t
                                                   (if (eq stream ':combined) nil label)))))
                   (when (plusp (length output))
-                    (list (block-for output (if (eq (tool-entry-status entry) ':failed) "Failed" "Result")))))))))
+                    (list (block-for output (when (eq (tool-entry-status entry) ':failed) "Failed")))))))))
 
 (-> entries--ordinary-input (list) list)
 (defun entries--ordinary-input (arguments)
@@ -435,11 +440,11 @@ several lines. Return NIL twice if the call has no Lisp source."
                           (write-string " … nested value" out))
                          (t
                           (format out " ~A" (entries--preview (entries--value-text value) :lines 20)))))))
-        (list (make-code-block (entries--preview
-                                (with-output-to-string (out)
-                                  (loop for (key . value) in arguments while (plusp remaining) do (row out key value 0))
-                                  (when (zerop remaining) (format out "~%… field limit reached"))) :lines 100)
-                               :label "Input" :margin-bottom 8))))))
+        (list (entries--output-block (entries--preview
+                                      (with-output-to-string (out)
+                                        (loop for (key . value) in arguments while (plusp remaining) do (row out key value 0))
+                                        (when (zerop remaining) (format out "~%… field limit reached"))) :lines 100)
+                                     :label "Input"))))))
 
 (-> entries--edit-operation (list) string)
 (defun entries--edit-operation (operation)
@@ -544,7 +549,9 @@ command, Lisp source, a diff or a list of arguments."
                                     :action                (lambda () (funcall toggle t)))
                      (when (tool-entry-show-details-p entry)
                        (append (entries--argument-blocks parameters)
-                               (when trace (list (make-code-block (entries--preview trace :lines 60) :label "Backtrace"))))))))))))))
+                               (when trace
+                                 (list (entries--output-block (entries--preview trace :lines 60)
+                                                              :label "Backtrace"))))))))))))))
 
 (-> entries--preview-spans (tool-entry) list)
 (defun entries--preview-spans (entry)
@@ -689,13 +696,8 @@ The arguments and the result are shown in the opened row. A plan update is drawn
                 (list (make-text-block (spans (text-clean preview))
                                        :style style :indent 28 :margin-bottom 6))))
             (when expanded-p
-              (list (make-instance 'box-block
-                                   :children      (list (make-code-block (entries--preview detail :lines *output-open-lines*)
-                                                                        :label "details" :margin-bottom 4))
-                                   :frame-p       nil
-                                   :padding-x     28
-                                   :padding-y     2
-                                   :margin-bottom 8))))))
+              (list (entries--output-block (entries--preview detail :lines *output-open-lines*)
+                                           :indent 28))))))
 
 (defmethod entry-blocks ((entry schemas-entry) toggle)
   "Draw a quiet, wrapping list of the groups of tools looked up by the agent."
@@ -716,12 +718,10 @@ The arguments and the result are shown in the opened row. A plan update is drawn
                          :margin-top 4))))
 
 (defmethod entry-blocks ((entry output-entry) toggle)
-  "Draw the output of a command in the typewriter face, under the form that printed it."
+  "Draw selectable command output under its invocation."
   (declare (ignore toggle))
-  (list (make-code-block (output-entry-text entry)
-                         :label         (output-entry-invocation entry)
-                         :margin-top    12
-                         :margin-bottom 12)))
+  (list (entries--output-block (output-entry-text entry)
+                               :label (output-entry-invocation entry) :margin-top 8)))
 
 (defmethod entry-blocks ((entry marker-entry) toggle)
   "Draw the marker as a rule across the column, with the label of the marker."

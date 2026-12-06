@@ -22,9 +22,11 @@
                                                       (list ':structured (- (length output) (length json)) (length output)))
                         :structured-content     '(:mcp-object ("flags" (:mcp-array :mcp-false t)))))
          (blocks  (mcp-view-test--blocks output details)))
-    (fiveam:is (equal '(nil "Structured fields") (mapcar #'code-block-label blocks)))
-    (fiveam:is (equal (list message (format nil "flags: ~%  • false~%  • true"))
-                      (mapcar (lambda (block) (paragraph-text (code-block-paragraph block))) blocks)))))
+    (fiveam:is (typep (first blocks) 'text-block))
+    (fiveam:is (not (box-block-frame-p (second blocks))))
+    (fiveam:is (equal (list (list message) (list "Structured fields" (format nil "flags: ~%  • false~%  • true")))
+                      (loop for block in blocks
+                            collect (mapcar (lambda (leaf) (paragraph-text (first leaf))) (block-leaves block)))))))
 
 (fiveam:test mcp-literal-fallback
   (dolist (details '((:mcp-content :sections ((:text -1 4))) (:mcp-content :sections ((:text 0 5)))
@@ -38,7 +40,7 @@
 (fiveam:test mcp-display-bounds
   (let* ((output (concatenate 'string (make-string 4096 :initial-element #\a) "error at end"))
          (block  (first (mcp-view-test--blocks output (list ':mcp-content :sections (list (list ':text 0 (length output)))))))
-         (shown  (paragraph-text (code-block-paragraph block))))
+         (shown  (paragraph-text (text-block-paragraph block))))
     (fiveam:is (< (length shown) (length output)))
     (fiveam:is (search "omitted" shown))
     (fiveam:is (uiop:string-suffix-p shown "error at end")))
@@ -46,4 +48,4 @@
          (blocks   (mcp-view-test--blocks "abcdefghijklmnopqrst" (list ':mcp-content :sections sections))))
     (fiveam:is (= 13 (length blocks)))
     (fiveam:is (typep (nth 8 blocks) 'text-block))
-    (fiveam:is (string= "t" (paragraph-text (code-block-paragraph (first (last blocks))))))))
+    (fiveam:is (string= "t" (paragraph-text (text-block-paragraph (first (last blocks))))))))
