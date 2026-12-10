@@ -11,7 +11,7 @@ concurrency:
 
 env:
   AUTOLITH_REF: v0.75.0
-  AUTOLITH_SOURCE_REF: f8648844d6d60bc3363337818ea07f52a3f8b94b
+  AUTOLITH_SOURCE_REF: 5e8c842c67902a44871fbe4d30211cd98e7fad29
 
 jobs:
   macos-release:
