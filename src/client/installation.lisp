@@ -23,6 +23,30 @@ The command is the launcher of the release or of the checkout."
   "Return the namestring of the autolith command of the Autolith used to build this client."
   (installation--program (asdf:system-source-directory ':autolith)))
 
+(-> installation-update-notice (autolith::configuration) (or null string))
+(defun installation-update-notice (configuration)
+  "Return a notice for a newer cached Autolith release, without checking the network.
+
+For a packaged release, pass the location of the bundled source to Autolith's
+provenance validator. An unpacked archive outside the active installation does
+not qualify. Otherwise use any provenance provided by the launcher."
+  (when (and (fboundp 'autolith::installation-provenance-detect)
+             (fboundp 'autolith::update-availability-current))
+    (let* ((source     (autolith::config :source-root configuration))
+           (root       (installation--release-root source))
+           (provenance (if root
+                           (funcall 'autolith::installation-provenance-detect configuration
+                                    :kind "release" :release-root (uiop:native-namestring root))
+                           (funcall 'autolith::installation-provenance-detect configuration)))
+           (available  (funcall 'autolith::update-availability-current configuration provenance)))
+      (when available
+        (cond
+          ((fboundp 'autolith::update-availability-notice)
+           (funcall 'autolith::update-availability-notice available))
+          ((fboundp 'autolith::update-availability-tag)
+           (format nil "Autolith ~A is available"
+                   (funcall 'autolith::update-availability-tag available))))))))
+
 (-> installation-adopt () null)
 (defun installation-adopt ()
   "Set COLORLISP_NATIVE_LIBRARY to the native highlighter library of the release.

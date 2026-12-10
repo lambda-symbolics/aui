@@ -92,6 +92,31 @@
       (uiop:delete-directory-tree root :validate (lambda (directory)
                                                    (search "aui-installation-" (namestring directory)))))))
 
+(fiveam:test cached-update-requires-an-active-installation
+  (let* ((root    (uiop:ensure-directory-pathname
+                   (uiop:run-program '("mktemp" "-d") :output '(:string :stripped t))))
+         (version autolith::*autolith-version*)
+         (release (merge-pathnames (format nil "releases/v~A/" version) root))
+         (source  (merge-pathnames "libexec/autolith/" release))
+         (record  (merge-pathnames "RELEASE" release))
+         (program (merge-pathnames "bin/autolith" release)))
+    (unwind-protect
+         (let ((configuration (autolith::configuration-create :config-root root :data-root root :state-root root
+                                                             :working-directory root :source-root source
+                                                             :durable-p nil)))
+           (ensure-directories-exist (merge-pathnames "autolith.asd" source))
+           (ensure-directories-exist program)
+           (with-open-file (stream program :direction ':output)
+             (write-line "launcher" stream))
+           (with-open-file (stream record :direction ':output)
+             (format stream "version=~A~%tag=v~A~%commit=~A~%" version version
+                     (make-string 40 :initial-element #\1)))
+           (autolith::update-state--write configuration (make-instance 'autolith::update-state :latest-tag "v999.0.0"))
+           (fiveam:is (null (installation-update-notice configuration)))
+           (uiop:run-program (list "ln" "-s" (namestring release) (namestring (merge-pathnames "current" root))))
+           (fiveam:is (stringp (installation-update-notice configuration))))
+      (uiop:delete-directory-tree root :validate t :if-does-not-exist ':ignore))))
+
 (fiveam:test switching-autolith-installations-rebuilds-the-saved-image
   (fiveam:is (zerop (nth-value 2 (uiop:run-program
                                   (list "bash" (namestring (asdf:system-relative-pathname ':aui "tests/launcher.sh")))

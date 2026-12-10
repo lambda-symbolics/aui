@@ -137,6 +137,11 @@
     :reader        workbench-notice
     :type          (or null string)
     :documentation "The text of the line above the composer about something that did not work, or NIL.")
+   (update-notice
+    :initform      nil
+    :accessor      workbench-update-notice
+    :type          (or null string)
+    :documentation "The cached Autolith update notice, or NIL if no newer release is known.")
    (sidebar-shown-p
     :initform      t
     :accessor      workbench-sidebar-shown-p
@@ -1055,6 +1060,10 @@ A reading for a channel other than the channel shown is dropped."
              (workbench-failure workbench) (result-event-report event))
        (when (and ok-p (workbench--first-submission workbench))
          (workbench--open-first-channel workbench (workbench--first-submission workbench))))
+      ((eq request ':update-notice)
+       (setf changed-p (and ok-p (stringp value)))
+       (when changed-p
+         (setf (workbench-update-notice workbench) (notice-text value))))
       ((equal request "_autolith/state")
        (when ok-p
          (setf (workbench-state workbench) value)))

@@ -32,10 +32,13 @@
          (setf (workbench-working-p workbench) nil
                (workbench-jobs workbench)      nil)))
       (t
-       (world-start-watching (workbench-world workbench))
-       (if (launch-pick-p launch)
-           (workbench-open-picker workbench)
-           (workbench-open workbench :channel (launch-channel launch)))))
+       (let ((world (workbench-world workbench)))
+         (world-start-watching world)
+         (if (launch-pick-p launch)
+             (workbench-open-picker workbench)
+             (workbench-open workbench :channel (launch-channel launch)))
+         (workbench-run-aside workbench ':update-notice
+                              (lambda () (installation-update-notice (world-configuration world)))))))
     (when (launch-draft launch)
       (setf (composer-text workbench) (launch-draft launch)))
     (case (launch-view launch)
