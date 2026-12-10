@@ -146,9 +146,18 @@ The estimated height of an entry is equal to the real height."
     (fiveam:is (= 2 (length blocks)))
     (fiveam:is (equal "make test" (paragraph-text (text-block-paragraph (first blocks)))))
     (fiveam:is (equal "ok" (paragraph-text (text-block-paragraph (second blocks)))))
-    (setf (tool-entry-status entry) ':failed (getf (tool-entry-details entry) :exit-code) 2)
+    (setf (tool-entry-status entry) ':failed
+          (tool-entry-details entry) '(:exit-code 2 :output-streams ((:stream :stdout :head "start")
+                                                                     (:stream :stderr :head "before" :tail "after"
+                                                                      :omitted-bytes 10))))
+    (let ((blocks (box-block-children (entries--tool-detail entry))))
+      (fiveam:is (equal (list "make test" "stdout" "start" "stderr" (format nil "before~%…~%after"))
+                        (mapcar (lambda (leaf) (paragraph-text (first leaf))) (mapcan #'block-leaves blocks)))))
+    (setf (tool-entry-details entry) (list :shell-invocation-diagnostic-p t)
+          (tool-entry-output entry) "Could not start the shell.")
     (let ((failure (second (box-block-children (entries--tool-detail entry)))))
-      (fiveam:is (search "2" (paragraph-text (text-block-paragraph failure)))))))
+      (fiveam:is (equal '("Failed" "Could not start the shell.")
+                        (mapcar (lambda (leaf) (paragraph-text (first leaf))) (block-leaves failure)))))))
 
 (fiveam:test expanded-lisp-input-uses-the-terminal-source-layout
   (let* ((sources    (list "(loop for file in (directory \"src/**/*.lisp\") for text = (uiop:read-file-string file) when (search \"defun\" text) collect (list file (length text)) finally (return :done))"
@@ -161,12 +170,19 @@ The estimated height of an entry is equal to the real height."
                                     :arguments (list (cons "forms" sources)) :output diagnostic))
          (blocks     (box-block-children (entries--tool-detail entry))))
     (fiveam:is (equal sources (lisp-source-block-sources (first blocks))))
-    (dolist (columns '(36 100 200))
-      (fiveam:is (string= (format nil "~{~A~^~%~}"
-                                 (mapcar (lambda (source)
-                                           (clinedi:lisp-source-layout source (min columns autolith::*application-lisp-input-columns*)))
-                                         sources))
-                         (lisp-source--layout (lisp-source-block-sources (first blocks)) columns))))
+    (let ((formatter (find-symbol "APPLICATION--EXPANDED-LISP-SOURCE" :autolith)))
+      (fiveam:is (lisp-source-block-align-values-p (first blocks)))
+      (dolist (columns '(36 100 200))
+        (let ((width (min columns autolith::*application-lisp-input-columns*)))
+          (fiveam:is (string= (format nil "~{~A~^~%~}"
+                                      (loop for source in sources
+                                            collect (cond ((and formatter (fboundp formatter))
+                                                           (funcall formatter source width t))
+                                                          ((find #\Newline source)
+                                                           source)
+                                                          (t
+                                                           (clinedi:lisp-source-layout source width)))))
+                              (lisp-source--layout (lisp-source-block-sources (first blocks)) columns :align-values-p t))))))
     (fiveam:is (equal (list "Failed" diagnostic)
                       (mapcar (lambda (leaf) (paragraph-text (first leaf))) (block-leaves (second blocks)))))))
 

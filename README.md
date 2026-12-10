@@ -7,7 +7,8 @@ channels in a native window on Linux, macOS or NetBSD.
 
 ## Install
 
-You need Autolith, FLTK 1.4 and a C++17 compiler.
+You need Autolith, FLTK 1.4 and a C++17 compiler. Use a current checkout of
+Lightfast with `on-input` and the character-indexed text operations.
 
 | System | Packages |
 |---|---|

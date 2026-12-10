@@ -313,37 +313,22 @@ missing, for example, if a provider cannot be reached."
 (-> composer--caret (workbench) integer)
 (defun composer--caret (workbench)
   "Return the index of the character after the caret of the composer."
-  (let* ((editor (workbench-editor workbench))
-         (text   (composer-text workbench))
-         (octets (lightfast:text-insert-position editor))
-         (passed 0))
-    (loop for index from 0 below (length text)
-          do (when (>= passed octets)
-               (return index))
-             (incf passed (lightfast:character-byte-length (char text index)))
-          finally (return (length text)))))
-
-(-> composer--octets (string integer) integer)
-(defun composer--octets (text end)
-  "Return the number of octets of the first END characters of TEXT in the editor."
-  (lightfast:string-byte-length (subseq text 0 end)))
+  (lightfast:text-insert-character-position (workbench-editor workbench)))
 
 (-> composer--delete (workbench integer integer) null)
 (defun composer--delete (workbench start end)
   "Delete the characters of the composer from START up to END, and put the caret at START."
-  (let ((editor (workbench-editor workbench))
-        (text   (composer-text workbench)))
+  (let ((editor (workbench-editor workbench)))
     (when (< start end)
-      (lightfast:text-replace editor (composer--octets text start) (composer--octets text end) "")
-      (setf (lightfast:text-insert-position editor) (composer--octets text start))
+      (lightfast:text-replace-characters editor start end "")
+      (setf (lightfast:text-insert-character-position editor) start)
       (workbench-redraw workbench)))
   nil)
 
 (-> composer--move (workbench integer) null)
 (defun composer--move (workbench index)
   "Put the caret of the composer before the character at INDEX."
-  (setf (lightfast:text-insert-position (workbench-editor workbench))
-        (composer--octets (composer-text workbench) index))
+  (setf (lightfast:text-insert-character-position (workbench-editor workbench)) index)
   nil)
 
 (-> composer--selected-p (workbench) boolean)
@@ -402,18 +387,13 @@ the editor replaces, takes no step."
 (-> composer--insert (workbench integer string) null)
 (defun composer--insert (workbench index text)
   "Insert TEXT at INDEX in the composer and put the caret after it."
-  (let ((editor (workbench-editor workbench))
-        (source (composer-text workbench)))
-      (when editor
-        ;; Typing leaves the history recall, as it does in the line editor of the terminal.
-        (setf (workbench-history-index workbench) nil)
-        (lightfast:text-replace editor
-                                (composer--octets source index)
-                                (composer--octets source index)
-                                text)
-        (setf (lightfast:text-insert-position editor)
-              (composer--octets (composer-text workbench) (+ index (length text))))
-        (workbench-redraw workbench)))
+  (let ((editor (workbench-editor workbench)))
+    (when editor
+      ;; Typing leaves the history recall, as it does in the line editor of the terminal.
+      (setf (workbench-history-index workbench) nil)
+      (lightfast:text-replace-characters editor index index text)
+      (setf (lightfast:text-insert-character-position editor) (+ index (length text)))
+      (workbench-redraw workbench)))
   nil)
 
 (-> composer--pair-braces (workbench integer character) null)

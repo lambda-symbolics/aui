@@ -114,6 +114,12 @@ The result of the call contains the same identifier.")
     :reader        tool-entry-name
     :type          string
     :documentation "The canonical name of the tool, such as shell.run.")
+   (procedure-name
+    :initarg       :procedure-name
+    :initform      nil
+    :reader        tool-entry-procedure-name
+    :type          (or null string)
+    :documentation "The name of the procedure if the call contains a procedure name and valid arguments.")
    (arguments
     :initarg       :arguments
     :initform      nil
@@ -182,6 +188,12 @@ The result of the call contains the same identifier.")
     :reader        notice-entry-detail
     :type          (or null string)
     :documentation "A longer text shown after opening the notice, or NIL.")
+   (shell-details
+    :initarg       :shell-details
+    :initform      nil
+    :reader        notice-entry-shell-details
+    :type          list
+    :documentation "The retained stream data for a background shell call, or NIL.")
    (channel
     :initarg       :channel
     :initform      nil

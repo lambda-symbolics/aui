@@ -33,10 +33,10 @@
   (let ((region (exercise--region workbench identifier))
         (stage  (workbench-stage workbench)))
     (when region
-      (let ((position (format nil "~D ~D ~D 0 0 0"
-                              (+ (region-x region) (floor (region-width region) 2))
-                              (+ (region-y region) (floor (region-height region) 2))
-                              button)))
+      (let ((position (lightfast:make-pointer-event
+                       :x      (+ (region-x region) (floor (region-width region) 2))
+                       :y      (+ (region-y region) (floor (region-height region) 2))
+                       :button button)))
         (stage--pointer stage ':move position)
         (stage--pointer stage ':push position)
         (stage--pointer stage ':release position))

@@ -100,24 +100,28 @@ numbers and T are returned as they are."
     (t
      value)))
 
-(-> json-arguments (t) list)
-(defun json-arguments (source)
-  "Return the tool arguments SOURCE as an association list.
-SOURCE is a JSON object or the text of one.
-
-If SOURCE does not decode to an object, return a list with one \"arguments\"
-member that contains the text."
-  (handler-case
-      (let ((decoded (if (stringp source)
-                         (if (plusp (length source))
-                             (autolith::json-decode source)
-                             (autolith::json-object))
-                         source)))
-        (if (autolith::json-object-p decoded)
-            (json->data decoded)
-            (list (cons "arguments" (princ-to-string source)))))
-    (error ()
-      (list (cons "arguments" (princ-to-string source))))))
+(-> record--tool-entry (string t &key (:time (or null integer)) (:call-identifier (or null string)) (:status tool-status)) tool-entry)
+(defun record--tool-entry (name source &key time call-identifier (status ':pending))
+  "Decode the arguments SOURCE and return the tool call entry for NAME."
+  (multiple-value-bind (arguments procedure-name)
+      (handler-case
+          (let ((decoded (if (stringp source)
+                             (if (plusp (length source))
+                                 (autolith::json-decode source)
+                                 (autolith::json-object))
+                             source)))
+            (if (autolith::json-object-p decoded)
+                (let ((id (and (equal name "procedure.run") (autolith::json-get decoded "id"))))
+                  (multiple-value-bind (parameters present-p) (gethash "arguments" decoded)
+                    (if (and id (autolith::rule-name-p id)
+                             (= (hash-table-count decoded) (if present-p 2 1))
+                             (or (not present-p) (autolith::json-object-p parameters)))
+                        (values (json->data parameters) id)
+                        (json->data decoded))))
+                (list (cons "arguments" (princ-to-string source)))))
+        (error () (list (cons "arguments" (princ-to-string source)))))
+    (make-instance 'tool-entry :time time :call-identifier call-identifier :name name
+                   :status status :arguments arguments :procedure-name procedure-name)))
 
 
 ;;;; -- Records --
@@ -201,24 +205,26 @@ KNOWN is a goal record or NIL."
 (defun record--job-notice (completion time)
   "Return the notice for the COMPLETION of a background job, recorded at TIME."
   (let ((outcome (getf completion :outcome))
-        (summary (getf completion :summary)))
+        (summary (getf completion :summary))
+        (shell   (getf (getf completion :transcript-shell) :details)))
     (make-instance 'notice-entry
-                   :time   time
-                   :tone   (if (eq outcome ':failure) ':failure ':quiet)
-                   :text   (format nil "job ~A~@[ · ~A~]"
-                                   (case outcome
-                                     (:cancellation-pending
-                                      "cancellation pending")
-                                     (:success
-                                      "completed")
-                                     (:failure
-                                      "failed")
-                                     (:cancelled
-                                      "cancelled")
-                                     (otherwise
-                                      "result received"))
-                                   (getf completion :job-id))
-                   :detail (and (stringp summary) (plusp (length summary)) summary))))
+                   :time          time
+                   :tone          (if (eq outcome ':failure) ':failure ':quiet)
+                   :text          (format nil "job ~A~@[ · ~A~]"
+                                          (case outcome
+                                            (:cancellation-pending
+                                             "cancellation pending")
+                                            (:success
+                                             "completed")
+                                            (:failure
+                                             "failed")
+                                            (:cancelled
+                                             "cancelled")
+                                            (otherwise
+                                             "result received"))
+                                          (getf completion :job-id))
+                   :shell-details (and (listp shell) shell)
+                   :detail        (and (not shell) (portable-string summary)))))
 
 (-> record--request-entry (list (or null integer) (or null string)) entry)
 (defun record--request-entry (request time channel)
@@ -298,11 +304,9 @@ The entry is an answer, reasoning, a tool call or a lookup of tool schemas."
              (let ((summary (autolith::response-item-reasoning-summary item)))
                (and summary (make-instance 'reasoning-entry :time time :text summary))))
             ((equal type "function_call")
-             (make-instance 'tool-entry
-                            :time            time
-                            :call-identifier (autolith::json-get item "call_id")
-                            :name            (or (autolith::function-call-canonical-name item) "tool")
-                            :arguments       (json-arguments (autolith::json-get item "arguments"))))
+             (record--tool-entry (or (autolith::function-call-canonical-name item) "tool")
+                                 (autolith::json-get item "arguments")
+                                 :time time :call-identifier (autolith::json-get item "call_id")))
             ((equal type "tool_search_output")
              (let ((names (autolith::application--tool-search-namespaces item)))
                (and names (make-instance 'schemas-entry :time time :names names))))
@@ -609,11 +613,8 @@ Do nothing if the last entry is already that marker."
     (:tool-call-started
      (projector--close-stream projector)
      (projector--append projector
-                        (make-instance 'tool-entry
-                                       :call-identifier (getf details :call-id)
-                                       :name            (or (getf details :tool) "tool")
-                                       :status          ':running
-                                       :arguments       (json-arguments (or (getf details :arguments) "")))))
+                        (record--tool-entry (or (getf details :tool) "tool") (or (getf details :arguments) "")
+                                            :call-identifier (getf details :call-id) :status ':running)))
     (:tool-call-completed
      (projector--settle-tool projector (getf details :call-id)
                              :success-p (and (getf details :success-p) t)

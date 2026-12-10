@@ -40,7 +40,7 @@
       (setf (document-following-p document) nil
             (document-scroll document)      0)
       (exercise--draw workbench)
-      (stage--pointer stage ':wheel "700 400 0 0 3 0")
+      (stage--pointer stage ':wheel (lightfast:make-pointer-event :x 700 :y 400 :dy 3))
       (exercise-expect "turning the wheel scrolls the conversation" (plusp (document-scroll document)))
       (setf (document-scroll document) 0)
       (exercise--draw workbench)
@@ -87,9 +87,13 @@
           (exercise--draw workbench)
           (let* ((item      (find entry (document--items document) :key #'item-entry))
                  (block     (first (box-block-children (first (second (item-blocks item))))))
-                 (paragraph (text-block-paragraph block)))
+                 (paragraph (text-block-paragraph block))
+                 (width     (lisp-source-block-columns block))
+                 (formatter (find-symbol "APPLICATION--EXPANDED-LISP-SOURCE" :autolith)))
             (exercise-expect "expanded LOOP source matches terminal layout at its measured width"
-                             (string= (clinedi:lisp-source-layout source (lisp-source-block-columns block))
+                             (string= (if (and formatter (fboundp formatter))
+                                          (funcall formatter source width (lisp-source-block-align-values-p block))
+                                          (clinedi:lisp-source-layout source width))
                                       (paragraph-text paragraph)))
             (exercise-expect "expanded Lisp source has syntax highlighting"
                              (some #'span-style (paragraph-spans paragraph))))
@@ -103,8 +107,8 @@
         (setf (document-scroll document) 0)
         (exercise--draw workbench))
       ;; Selecting.
-      (stage--pointer stage ':push "560 120 1 0 0 0")
-      (stage--pointer stage ':drag "900 600 1 0 0 0")
+      (stage--pointer stage ':push (lightfast:make-pointer-event :x 560 :y 120 :button 1))
+      (stage--pointer stage ':drag (lightfast:make-pointer-event :x 900 :y 600 :button 1))
       (exercise--draw workbench)
       (exercise-expect "dragging selects text across several entries"
                        (let ((text (document-selected-text document)))
@@ -120,7 +124,7 @@
       ;; In a window too low for all commands, the command list can be scrolled with the wheel.
       (stage-resize stage 1200 420)
       (exercise--draw workbench)
-      (stage--pointer stage ':wheel "600 250 0 0 2 0")
+      (stage--pointer stage ':wheel (lightfast:make-pointer-event :x 600 :y 250 :dy 2))
       (exercise--draw workbench)
       (exercise-expect "turning the wheel scrolls the command list"
                        (plusp (overlay-scroll (workbench-overlay workbench))))
@@ -379,8 +383,8 @@
       (let* ((edge   (exercise--region workbench ':console-edge))
              (before (and edge (region-x edge))))
         (when edge
-          (let ((from (format nil "~D 400 1 0 0 0" (+ (region-x edge) 4)))
-                (to   (format nil "~D 400 1 0 0 0" (- (region-x edge) 120))))
+          (let ((from (lightfast:make-pointer-event :x (+ (region-x edge) 4) :y 400 :button 1))
+                (to   (lightfast:make-pointer-event :x (- (region-x edge) 120) :y 400 :button 1)))
             (stage--pointer stage ':push from)
             (stage--pointer stage ':drag to)
             (stage--pointer stage ':release to)))

@@ -239,9 +239,38 @@ The sequence number of the record is SEQUENCE, and the wire JSON is WIRE-JSON."
       (flet ((result-lines ()
                (mapcar (lambda (leaf) (paragraph-text (first leaf)))
                        (block-leaves (first (entries--result-blocks tool (tool-entry-output tool)))))))
-        (fiveam:is (equal '("stdout" "hello world") (result-lines)))
+        (fiveam:is (equal '("hello world") (result-lines)))
         (tool-entry-settle tool :success-p t :output "legacy")
         (fiveam:is (equal '("legacy") (result-lines)))))))
+
+(fiveam:test procedure-calls-use-direct-arguments-in-history-and-live
+  (let* ((source    "{\"id\":\"inspect-build\",\"arguments\":{\"command\":\"make check\",\"retries\":2,\"dry-run\":false}}")
+         (wire      (autolith::json-encode (autolith::json-object "type" "function_call" "call_id" "p-1"
+                                                                 "name" "procedure.run" "arguments" source)))
+         (history   (record--item-entry (list :provider-item :wire-json wire)))
+         (projector (make-projector (make-transcript))))
+    (projector--status projector ':tool-call-started (list :call-id "p-1" :tool "procedure.run" :arguments source))
+    (projector--status projector ':tool-call-completed (list :call-id "p-1" :success-p nil :output "Build failed."))
+    (let ((live (transcript-last (projector-transcript projector))))
+      (fiveam:is (eq ':failed (tool-entry-status live)))
+      (dolist (entry (list history live))
+        (fiveam:is (equal "procedure.run" (tool-entry-name entry)))
+        (fiveam:is (equal '(("command" . "make check") ("retries" . 2) ("dry-run" . :false))
+                          (tool-entry-arguments entry)))
+        (let ((row (first (entry-blocks entry (constantly nil)))))
+          (fiveam:is (equal '("inspect-build  " "procedure  " "make check")
+                            (mapcar #'span-text (row-block-title row)))))))
+    (let ((entry (record--tool-entry "procedure.run" "{\"id\":\"inspect-build\",\"arguments\":[]}")))
+      (fiveam:is (null (tool-entry-procedure-name entry))))))
+
+(fiveam:test background-shell-notice-displays-retained-output
+  (let* ((details '(:exit-code 0 :output-streams ((:stream :combined :head "hello"))
+                    :shell-logs ((:captures ((:reference "shell-log:example"))))))
+         (notice  (record--job-notice (list :outcome ':success :job-id "exec:1" :summary "transport summary"
+                                           :transcript-shell (list :details details)) nil))
+         (blocks  (entry-blocks notice (constantly nil))))
+    (fiveam:is (null (notice-entry-detail notice)))
+    (fiveam:is (equal "hello" (paragraph-text (text-block-paragraph (second blocks)))))))
 (fiveam:test a-presented-reasoning-summary-is-a-thought-shown-once
     (with-test-projector (transcript projector)
      (projector-apply projector (list ':reasoning :delta "**Checking model limit defaults**"))

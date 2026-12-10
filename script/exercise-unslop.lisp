@@ -69,9 +69,10 @@
   (let ((region (unslop-exercise--region desk identifier))
         (stage  (desk-stage desk)))
     (when region
-      (let ((position (format nil "~D ~D 1 0 0 0"
-                              (+ (region-x region) (floor (region-width region) 2))
-                              (+ (region-y region) (floor (region-height region) 2)))))
+      (let ((position (lightfast:make-pointer-event
+                       :x      (+ (region-x region) (floor (region-width region) 2))
+                       :y      (+ (region-y region) (floor (region-height region) 2))
+                       :button 1)))
         (stage--pointer stage ':move position)
         (stage--pointer stage ':push position)
         (stage--pointer stage ':release position))

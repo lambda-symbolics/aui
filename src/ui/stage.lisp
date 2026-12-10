@@ -263,26 +263,14 @@ Later regions are on top; an actionable default-cursor region uses a hand cursor
 
 ;;;; -- Events --
 
-(-> stage--numbers (string) list)
-(defun stage--numbers (value)
-  "Return the integers in the space-separated event VALUE."
-  (let ((numbers nil)
-        (start   0))
-    (loop
-      (let ((end (position #\Space value :start start)))
-        (let ((number (parse-integer value :start start :end end :junk-allowed t)))
-          (when number
-            (push number numbers)))
-        (if end
-            (setf start (1+ end))
-            (return))))
-    (nreverse numbers)))
-
-(-> stage--pointer (stage keyword string) null)
-(defun stage--pointer (stage kind value)
-  "Handle the pointer event KIND. VALUE contains the position, the button, the wheel steps and the modifier state."
-  (destructuring-bind (&optional (x -1) (y -1) (button 0) (dx 0) (dy 0) &rest state) (stage--numbers value)
-    (declare (ignore state))
+(-> stage--pointer (stage keyword lightfast:pointer-event) null)
+(defun stage--pointer (stage kind event)
+  "Dispatch the pointer EVENT of KIND to a region of STAGE."
+  (let ((x      (lightfast:pointer-event-x event))
+        (y      (lightfast:pointer-event-y event))
+        (button (lightfast:pointer-event-button event))
+        (dx     (lightfast:pointer-event-dx event))
+        (dy     (lightfast:pointer-event-dy event)))
     (ecase kind
       ((:move :enter)
        (stage--track stage x y))
@@ -325,70 +313,6 @@ Later regions are on top; an actionable default-cursor region uses a hand cursor
            (stage-redraw stage))))))
   nil)
 
-(defstruct key-event
-  "A key press, which consists of the FLTK key code, the modifier state bits and the typed text."
-  (code  0  :type integer)
-  (state 0  :type integer)
-  (text  "" :type string))
-
-(-> parse-key-event (string) key-event)
-(defun parse-key-event (value)
-  "Return the key event described by the callback VALUE. VALUE contains a key code, a modifier state and the typed text."
-  (let* ((first-space  (position #\Space value))
-         (second-space (and first-space (position #\Space value :start (1+ first-space)))))
-    (make-key-event :code  (or (parse-integer value :end first-space :junk-allowed t) 0)
-                    :state (or (and first-space
-                                    (parse-integer value :start (1+ first-space) :end second-space
-                                                         :junk-allowed t))
-                               0)
-                    :text  (if second-space (subseq value (1+ second-space)) ""))))
-
-(defparameter *key-codes*
-  '(:escape #xff1b :enter #xff0d :keypad-enter #xff8d :tab #xff09 :backspace #xff08 :delete #xffff
-    :up #xff52 :down #xff54 :left #xff51 :right #xff53 :home #xff50 :end #xff57
-    :page-up #xff55 :page-down #xff56)
-  "A property list of named keys associated with their FLTK key codes.")
-
-(-> key-event-key (key-event) (or keyword character null))
-(defun key-event-key (event)
-  "Return the key of EVENT. Named keys are returned as keywords. Letters, digits and signs are returned as lowercase characters. For other keys, NIL is returned."
-  (let ((code (key-event-code event)))
-    (or (loop for (name value) on *key-codes* by (partial #'nthcdr 2)
-              when (= value code)
-                do (return name))
-        (and (< 31 code 127) (char-downcase (code-char code))))))
-
-(-> key-event-character (key-event) (or null character))
-(defun key-event-character (event)
-    "Return the character that EVENT typed, or NIL when it typed no single character.
-
-A shifted character arrives with the key of the unshifted key, so the typed
-text is the character that was entered: `(` reports the key of `9`. Named keys
-such as Return and Tab also carry one character of text and are returned here;
-callers that handle them check the key first."
-  (let ((text (key-event-text event)))
-    (and (= (length text) 1) (char text 0))))
-
-(-> key-event-shift-p (key-event) boolean)
-(defun key-event-shift-p (event)
-  "Return T if Shift was held."
-  (logtest lightfast:+modifier-shift+ (key-event-state event)))
-
-(-> key-event-control-p (key-event) boolean)
-(defun key-event-control-p (event)
-  "Return T if Control was held."
-  (logtest lightfast:+modifier-control+ (key-event-state event)))
-
-(-> key-event-alt-p (key-event) boolean)
-(defun key-event-alt-p (event)
-  "Return T if Alt (Option on a Mac) was held."
-  (logtest lightfast:+modifier-alt+ (key-event-state event)))
-
-(-> key-event-command-p (key-event) boolean)
-(defun key-event-command-p (event)
-  "Return T if the command modifier of the platform was held. It is Command on a Mac and Control on other platforms."
-  (logtest lightfast:+modifier-command+ (key-event-state event)))
-
 (-> make-stage
     (t &key (:painter function) (:key-handler (or null function)) (:drop-handler (or null function))) stage)
 (defun make-stage (window &key painter key-handler drop-handler)
@@ -414,17 +338,17 @@ callers that handle them check the key first."
     (lightfast:set-box canvas lightfast:+box-no-box+)
     (lightfast:canvas-set-focusable canvas t)
     (flet ((pointer (kind)
-             (lambda (widget event value)
+             (lambda (widget event pointer)
                (declare (ignore widget event))
                (with-stage-guard ("A pointer action")
-                 (stage--pointer stage kind value)))))
-      (lightfast:on canvas (pointer ':push) :event lightfast:+event-push+)
-      (lightfast:on canvas (pointer ':drag) :event lightfast:+event-drag+)
-      (lightfast:on canvas (pointer ':release) :event lightfast:+event-release+)
-      (lightfast:on canvas (pointer ':wheel) :event lightfast:+event-wheel+)
-      (lightfast:on canvas (pointer ':move) :event lightfast:+event-move+)
-      (lightfast:on canvas (pointer ':enter) :event lightfast:+event-enter+)
-      (lightfast:on canvas (pointer ':leave) :event lightfast:+event-leave+))
+                 (stage--pointer stage kind pointer)))))
+      (lightfast:on-input canvas (pointer ':push) :event lightfast:+event-push+)
+      (lightfast:on-input canvas (pointer ':drag) :event lightfast:+event-drag+)
+      (lightfast:on-input canvas (pointer ':release) :event lightfast:+event-release+)
+      (lightfast:on-input canvas (pointer ':wheel) :event lightfast:+event-wheel+)
+      (lightfast:on-input canvas (pointer ':move) :event lightfast:+event-move+)
+      (lightfast:on-input canvas (pointer ':enter) :event lightfast:+event-enter+)
+      (lightfast:on-input canvas (pointer ':leave) :event lightfast:+event-leave+))
     (lightfast:on canvas
                   (lambda (widget event value)
                     (declare (ignore widget event))
@@ -433,14 +357,13 @@ callers that handle them check the key first."
                         (with-stage-guard ("A drop")
                           (funcall handler value)))))
                   :event lightfast:+event-drop+)
-    (lightfast:on canvas
-                  (lambda (widget event value)
-                    (declare (ignore widget event))
-                    (let ((handler (stage-key-handler stage)))
-                      (when handler
-                        (with-stage-guard ("A key")
-                          (funcall handler (parse-key-event value))))))
-                  :event lightfast:+event-key+)
+    (lightfast:on-input canvas
+                        (lambda (widget event key)
+                          (declare (ignore widget event))
+                          (let ((handler (stage-key-handler stage)))
+                            (when handler
+                              (with-stage-guard ("A key")
+                                (funcall handler key))))))
     stage))
 
 (-> stage-resize (stage integer integer) null)

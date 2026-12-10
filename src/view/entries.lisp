@@ -364,53 +364,53 @@ Removed lines are red and added lines are green."
            (setf (block-margin-top body) margin-top (block-margin-bottom body) margin-bottom)
            body))))
 
+(-> entries--shell-stream-blocks (t &key (:indent integer)) list)
+(defun entries--shell-stream-blocks (details &key (indent 0))
+  "Return the retained text of the streams in DETAILS."
+  (let* ((sections (and (job-view--fields-p details) (getf details :output-streams)))
+         (streams  (when (alexandria:proper-list-p sections)
+                     (loop for section in sections
+                           when (job-view--fields-p section)
+                             append (let ((stream  (getf section :stream))
+                                          (head    (getf section :head))
+                                          (tail    (getf section :tail))
+                                          (omitted (getf section :omitted-bytes)))
+                                      (when (and (member stream '(:combined :stdout :stderr))
+                                                 (typep head '(or null string)) (typep tail '(or null string))
+                                                 (or (portable-string head) (portable-string tail)))
+                                        (list (cons stream (concatenate 'string head
+                                                                        (when (and (integerp omitted) (plusp omitted))
+                                                                          (format nil "~%…~%"))
+                                                                        tail)))))))))
+    (loop for (stream . text) in streams
+          collect (entries--output-block (entries--preview text :lines *output-open-lines*)
+                                         :indent indent
+                                         :label  (when (and (rest streams) (member stream '(:stdout :stderr)))
+                                                   (string-downcase stream))))))
+
+(-> entries--shell-result-blocks (tool-entry string) list)
+(defun entries--shell-result-blocks (entry output)
+  "Render the shell streams or a diagnostic for ENTRY."
+  (let* ((raw     (tool-entry-details entry))
+         (details (and (job-view--fields-p raw) raw)))
+    (cond
+      ((get-properties details '(:output-streams :execution-status :exit-code :shell-logs))
+       (entries--shell-stream-blocks details))
+      ((and (not (autolith::tool-execution-handoff-p raw)) (plusp (length output)))
+       (list (entries--output-block (entries--preview output :lines *output-open-lines*)
+                                    :label (when (eq (tool-entry-status entry) ':failed) "Failed")))))))
+
 (-> entries--result-blocks (tool-entry string) list)
 (defun entries--result-blocks (entry output)
-  "Render tool output, with separate blocks for captured shell streams."
-  (let* ((raw      (tool-entry-details entry))
-         (details  (and (equal (tool-entry-name entry) "shell.run") (job-view--fields-p raw) raw))
-         (sections (getf details :output-streams))
-         (streams  (and (alexandria:proper-list-p sections)
-                        (every (lambda (section)
-                                 (and (job-view--fields-p section)
-                                      (member (getf section :stream) '(:combined :stdout :stderr))
-                                      (typep (getf section :head) '(or null string))
-                                      (typep (getf section :tail) '(or null string)))) sections)
-                        sections))
-         (logs     (getf details :shell-logs))
-         (log      (and (consp logs) (job-view--fields-p (first logs)) (first logs)))
-         (exit     (or (getf details :exit-code) (getf log :exit-code)))
-         (status   (remove nil (list (and (integerp exit) (not (zerop exit)) (format nil "exit ~D" exit))
-                                     (and (or (getf details :timed-out-p) (getf log :timed-out-p)) "timed out")
-                                     (and (or (getf details :cancelled-p) (getf log :cancelled-p)) "cancelled")
-                                     (and (getf details :capture-diagnostic) (format nil "capture: ~A" (getf details :capture-diagnostic))))))
-         (source-p (and (eq (tool-entry-status entry) ':completed) (equal (tool-entry-name entry) "lisp.source"))))
-    (flet ((block-for (text label)
-             (let ((shown (entries--preview text :lines *output-open-lines*)))
-               (if source-p
-                   (make-code-block shown :label "Source" :margin-bottom 8 :spans (code-spans shown "lisp"))
-                   (entries--output-block shown :label label)))))
-      (append (when status (list (make-text-block (list (make-span (format nil "~{~A~^ · ~}" status) nil))
-                                                  :style         (text-style ':label-bold :color (if (eq (tool-entry-status entry) ':failed) *red* *ink*))
-                                                  :margin-bottom 6)))
-              (if streams
-                  (loop for section in streams
-                        for stream = (getf section :stream)
-                        for label = (if (member stream '(:stdout :stderr)) (string-downcase stream) "output")
-                        unless (and (getf section :complete-p) (not (getf section :unavailable-p))
-                                    (not (getf section :omitted-p)) (zerop (length (getf section :head)))
-                                    (zerop (length (getf section :tail))))
-                        collect (block-for (concatenate 'string (or (getf section :head) "")
-                                                        (if (getf section :omitted-p) (format nil "~%…~%") "")
-                                                        (or (getf section :tail) ""))
-                                           (cond ((getf section :unavailable-p)
-                                                  (format nil "~A · unavailable" label))
-                                                 ((not (getf section :complete-p))
-                                                  (format nil "~A · incomplete" label))
-                                                 (t
-                                                  (if (eq stream ':combined) nil label)))))
-                  (when (plusp (length output))
-                    (list (block-for output (when (eq (tool-entry-status entry) ':failed) "Failed")))))))))
+  "Render OUTPUT with the layout appropriate to the tool and outcome of ENTRY."
+  (cond
+    ((equal (tool-entry-name entry) "shell.run")
+     (entries--shell-result-blocks entry output))
+    ((plusp (length output))
+     (let ((shown (entries--preview output :lines *output-open-lines*)))
+       (list (if (and (eq (tool-entry-status entry) ':completed) (equal (tool-entry-name entry) "lisp.source"))
+                 (make-code-block shown :label "Source" :margin-bottom 8 :spans (code-spans shown "lisp"))
+                 (entries--output-block shown :label (when (eq (tool-entry-status entry) ':failed) "Failed"))))))))
 
 (-> entries--ordinary-input (list) list)
 (defun entries--ordinary-input (arguments)
@@ -525,7 +525,7 @@ command, Lisp source, a diff or a list of arguments."
                ((stringp command)
                 (list (make-text-block (code-spans command "bash") :style (text-style ':code) :margin-bottom 6)))
                (source
-                (list (make-lisp-source-block source)))
+                 (list (make-lisp-source-block source :align-values-p (equal (tool-entry-name entry) "lisp.eval"))))
                ((and (equal (tool-entry-name entry) "fs.edit") (or (stringp old-text) (stringp new-text)))
                 (let* ((path (entries--argument entry "path" "uri"))
                        (old  (if (stringp old-text) old-text ""))
@@ -557,7 +557,7 @@ command, Lisp source, a diff or a list of arguments."
 Commands are highlighted as shell, Lisp is highlighted as Lisp, and the rest is plain."
   (let* ((preview  (tool-entry-preview entry))
          (language (cond
-                     ((stringp (entries--argument entry "command"))
+                     ((and (equal (tool-entry-name entry) "shell.run") (stringp (entries--argument entry "command")))
                       "bash")
                      ((entries--lisp-tool-p entry)
                       "lisp")
@@ -605,16 +605,18 @@ The arguments and the result are shown in the opened row. A plan update is drawn
                                         (:failed
                                          ':cross))
                           :mark-color (and (eq status ':failed) *red*)
-                          :title      (cons (make-span (format nil "~A  " (tool-entry-name entry))
-                                                       (text-style ':label-bold
-                                                                   :color (if (eq status ':failed) *red* *amber*)))
-                                            (cond ((entries--protected-path-refusal-p entry)
-                                                   (list (make-span "Blocked by folder policy" (text-style ':label :color *red*))))
-                                                  ((and expanded-p (equal (tool-entry-name entry) "shell.run")
-                                                        (stringp (entries--argument entry "command")))
-                                                   nil)
-                                                  (t
-                                                   (entries--preview-spans entry))))
+                           :title     (append (list (make-span (format nil "~A  " (or (tool-entry-procedure-name entry) (tool-entry-name entry)))
+                                                               (text-style ':label-bold
+                                                                           :color (if (eq status ':failed) *red* *amber*))))
+                                              (when (tool-entry-procedure-name entry)
+                                                (list (make-span "procedure  " (text-style ':meta))))
+                                              (cond ((entries--protected-path-refusal-p entry)
+                                                     (list (make-span "Blocked by folder policy" (text-style ':label :color *red*))))
+                                                    ((and expanded-p (equal (tool-entry-name entry) "shell.run")
+                                                          (stringp (entries--argument entry "command")))
+                                                     nil)
+                                                    (t
+                                                     (entries--preview-spans entry))))
                           :trailing   (and seconds (entries--duration seconds))
                           :style      (text-style ':label)
                           :action     toggle)))
@@ -694,7 +696,8 @@ The arguments and the result are shown in the opened row. A plan update is drawn
                                        :style style :indent 28 :margin-bottom 6))))
             (when expanded-p
               (list (entries--output-block (entries--preview detail :lines *output-open-lines*)
-                                           :indent 28))))))
+                                           :indent 28)))
+            (entries--shell-stream-blocks (notice-entry-shell-details entry) :indent 28))))
 
 (defmethod entry-blocks ((entry schemas-entry) toggle)
   "Draw a quiet, wrapping list of the groups of tools looked up by the agent."

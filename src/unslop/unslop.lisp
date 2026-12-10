@@ -289,13 +289,12 @@ when you stop typing. Nothing is committed.
     (lightfast:set-text-size editor (text-style-size style))
     (lightfast:text-set-wrap editor ':bounds)
     (lightfast:text-set-scrollbars editor ':none)
-    (lightfast:on editor
-                  (lambda (widget event value)
-                    (declare (ignore widget event))
-                    (when (with-stage-guard ("A key in the editor")
-                            (unslop--editor-key desk (parse-key-event value)))
-                      (lightfast:consume-event)))
-                  :event lightfast:+event-key+)
+    (lightfast:on-input editor
+                        (lambda (widget event key)
+                          (declare (ignore widget event))
+                          (when (with-stage-guard ("A key in the editor")
+                                  (unslop--editor-key desk key))
+                            (lightfast:consume-event))))
     (lightfast:on editor
                   (lambda (widget event value)
                     (declare (ignore widget event value))
@@ -314,13 +313,12 @@ when you stop typing. Nothing is committed.
                           (desk-shelf-scroll desk) 0)
                     (desk-redraw desk))
                   :event lightfast:+event-change+)
-    (lightfast:on field
-                  (lambda (widget event value)
-                    (declare (ignore widget event))
-                    (when (with-stage-guard ("A key in the file filter")
-                            (unslop--field-key desk (parse-key-event value)))
-                      (lightfast:consume-event)))
-                  :event lightfast:+event-key+)
+    (lightfast:on-input field
+                        (lambda (widget event key)
+                          (declare (ignore widget event))
+                          (when (with-stage-guard ("A key in the file filter")
+                                  (unslop--field-key desk key))
+                            (lightfast:consume-event))))
     (lightfast:hide editor)
     (list editor field)))
 

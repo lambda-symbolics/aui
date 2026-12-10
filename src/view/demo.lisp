@@ -43,9 +43,11 @@
                   :arguments '(("command" . "make native && make check"))
                   :output    (format nil "c++: error: unrecognized option~%make: *** [Makefile:39] Error 1"))
    (make-instance 'notice-entry
-                  :tone     ':failure
-                    :text   "job failed · exec:117"
-                    :detail (format nil "exit 127~%Execution: exited; timeout no; cancelled no~%combined output: 164 bytes retained, 164 bytes observed; capture-complete yes; status complete~%make: c++: command not found~%make: *** [Makefile:39] Error 127"))
+                  :tone           ':failure
+                   :text          "job failed · exec:117"
+                   :shell-details (list :output-streams
+                                        (list (list :stream ':combined
+                                                    :head   (format nil "make: c++: command not found~%make: *** [Makefile:39] Error 127")))))
    (make-instance 'tool-entry
                   :call-identifier "demo-3" :name "fs.edit" :status ':completed :seconds 3/10
                   :expanded-p t
