@@ -7,8 +7,10 @@ channels in a native window on Linux, macOS or NetBSD.
 
 ## Install
 
-You need Autolith, FLTK 1.4 and a C++17 compiler. Use a current checkout of
-Lightfast with `on-input` and the character-indexed text operations.
+You need Autolith with the [native channel service](https://github.com/lambda-symbolics/autolith/blob/c10110f9f305c16437a784b24fe4e8653f94297c/docs/client-protocol.org),
+FLTK 1.4 and a C++17 compiler. Use a current checkout of Lightfast with
+`on-input` and the character-indexed text operations. Autolith v0.76.0 and
+earlier releases predate the native service.
 
 | System | Packages |
 |---|---|
@@ -16,18 +18,27 @@ Lightfast with `on-input` and the character-indexed text operations.
 | Arch | `pacman -S fltk` |
 | NetBSD | from pkgsrc: `x11/fltk`, `devel/gmake`, `shells/bash`, `devel/pkgconf` |
 
+Install the [Autolith build prerequisites](https://github.com/lambda-symbolics/autolith/blob/c10110f9f305c16437a784b24fe4e8653f94297c/docs/clanker-guide.org#source-checkout)
+before you build from source.
+
 ```sh
-curl -fsSL https://sh.lambda-symbolics.com/autolith | sh   # install Autolith if you do not have it
-autolith auth                                              # sign in to a model provider (once)
+git clone https://github.com/lambda-symbolics/autolith.git
+cd autolith
+git checkout c10110f9f305c16437a784b24fe4e8653f94297c
+script/bootstrap
+export AUI_AUTOLITH_ROOT=$PWD
+bin/autolith auth        # sign in to a model provider (once)
+cd ..
 
 git clone https://github.com/lambda-symbolics/lightfast.git
 git clone https://github.com/lambda-symbolics/aui.git
 cd aui && script/install
 ```
 
-Run `aui` or `unslop` from `~/.local/bin`. On macOS you can also open Autolith
-from `~/Applications`. Allow time for a rebuild the first time you run `aui`
-after an update.
+In your shell profile, put the `bin` directory of the Autolith checkout and
+`~/.local/bin` at the front of your `PATH`. Run `aui` or `unslop`. On macOS
+you can also open Autolith from `~/Applications`. Allow time for a rebuild
+the first time you run `aui` after an update.
 
 ## Run
 
@@ -39,6 +50,9 @@ aui -C ~/work/project   # start as if in that directory
 ```
 
 Use the usual Autolith options. Commands such as `aui auth` run in the terminal.
+
+To start AUI from Autolith, run `autolith client -- aui --client`.
+Use `--client` to read the private endpoint from standard input.
 
 ## Keys
 
