@@ -6,4 +6,5 @@
 
 (asdf:defsystem #:aui-check-tools
   :description "The devel tools loaded for AUI's source checks."
-  :depends-on  (#:cheque))
+  ;; Qlot omits the FLEXI-STREAMS build dependency of CL-UNICODE/BUILD.
+  :depends-on  (#:cheque #:flexi-streams))
