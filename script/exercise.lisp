@@ -227,14 +227,6 @@
                                      (mapcar #'choice-label (overlay-choices (workbench-overlay workbench))))))
         (workbench-show-overlay workbench nil)
         (setf (workbench-models workbench) models))
-      ;; The buttons at the foot of the channel list.
-      (exercise--draw workbench)
-      (exercise--click workbench ':delete-channel)
-      (exercise-expect "clicking the delete button at the foot of the channel list opens a confirmation"
-                       (and (workbench-overlay workbench)
-                            (eq ':picker (overlay-kind (workbench-overlay workbench)))
-                            (search "Delete" (overlay-title (workbench-overlay workbench)))))
-      (workbench-show-overlay workbench nil)
       ;; A message from another agent has a link to the channel of that agent.
       (let ((message (find-if (lambda (entry)
                                 (and (typep entry 'user-entry) (user-entry-sender entry)))
@@ -311,11 +303,12 @@
       (setf (workbench-approval workbench) (demo-approval))
       (exercise--draw workbench)
       (exercise-expect "an approval has a button for each choice"
-                       (and (exercise--region workbench '(:approval "once"))
-                            (exercise--region workbench '(:approval "deny"))))
+                       (every (lambda (option)
+                                (exercise--region workbench (list ':approval (getf option :action) (getf option :value))))
+                              (getf (workbench-approval workbench) :options)))
       (exercise-expect "the choices of an approval are in order and inside the window"
-                       (let ((first (exercise--region workbench '(:approval "auto")))
-                             (last  (exercise--region workbench '(:approval "deny"))))
+                       (let ((first (exercise--region workbench '(:approval nil "auto")))
+                             (last  (exercise--region workbench '(:approval nil "deny"))))
                          (and first last
                               (or (< (region-x first) (region-x last))
                                   (< (region-y first) (region-y last)))
@@ -330,8 +323,8 @@
       (stage-resize stage 620 800)
       (exercise--draw workbench)
       (exercise-expect "in a narrow window, the choices are inside the window"
-                       (let ((first (exercise--region workbench '(:approval "auto")))
-                             (last  (exercise--region workbench '(:approval "deny"))))
+                       (let ((first (exercise--region workbench '(:approval nil "auto")))
+                             (last  (exercise--region workbench '(:approval nil "deny"))))
                          (and first last
                               (< (region-y first) (region-y last))
                               (<= (+ (region-x last) (region-width last)) (stage-width stage)))))

@@ -423,7 +423,7 @@ Context counts estimated by Autolith start with a tilde."
          (options  (getf approval :options))
          (box-h    (- height *shadow-offset* 10))
          (bar      (paint-window-frame x y :width width :height box-h
-                                       :title (format nil "Approve: ~A" (or (getf approval :title) "request"))))
+                                        :title (or (getf approval :title) "Approval")))
          (entry    (make-paragraph (list (make-span (or (getf approval :entry) "") nil))
                                    :style (text-style ':code) :wrap ':anywhere))
          (rows-y   (- (+ y box-h) 8 (* *approval-row-height* (length options))))
@@ -457,7 +457,7 @@ Context counts estimated by Autolith start with a tilde."
           for index from 0
           for top from y by *approval-row-height*
           do (let* ((choice (getf option :value))
-                    (region (list ':approval choice))
+                    (region (list ':approval (getf option :action) choice))
                     (deny-p (equal choice "deny"))
                     (hot-p  (stage-hot-p stage region)))
                (flet ((content ()
@@ -483,13 +483,14 @@ Context counts estimated by Autolith start with a tilde."
                      (with-inversion ((+ x 3) top (- width 6) *approval-row-height*)
                        (content))
                      (content)))
-               (stage-region stage region
-                             :x       (+ x 3)
-                             :y       top
-                             :width   (- width 6)
-                             :height  *approval-row-height*
-                             :action  (lambda () (workbench-answer workbench choice))
-                             :tooltip (getf option :description)))))
+               (let ((choice option))
+                 (stage-region stage region
+                               :x       (+ x 3)
+                               :y       top
+                               :width   (- width 6)
+                               :height  *approval-row-height*
+                               :action  (lambda () (workbench-answer workbench choice))
+                               :tooltip (getf choice :description))))))
   nil)
 
 

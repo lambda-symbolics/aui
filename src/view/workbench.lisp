@@ -200,20 +200,21 @@
     :accessor      workbench-demo-entries
     :type          list
     :documentation "The channel tree of the scripted demonstration, used in place of the tree of a world.")
-   (waiting
+   (interactions
     :initform      nil
-    :accessor      workbench--waiting
+    :accessor      workbench--interactions
     :type          list
-    :documentation "The messages that the channel has not taken up yet, as read from the snapshot of the channel. Each message is a list (TEXT STEER-P).")
-   (waiting-pathname
+    :documentation "The approval requests offered to this subscription.")
+   (pending-counts
     :initform      nil
-    :accessor      workbench--waiting-pathname
-    :documentation "The file of the snapshot of waiting messages of the channel, or NIL if the channel has no such file yet.")
-   (waiting-read-at
-    :initform      0
-    :accessor      workbench--waiting-read-at
-    :type          integer
-    :documentation "The internal time at which the snapshot of waiting messages was last read.")
+    :accessor      workbench--pending-counts
+    :type          list
+    :documentation "The counts of queued and steering inputs in the channel.")
+   (early-work
+    :initform      nil
+    :accessor      workbench--early-work
+    :type          list
+    :documentation "Submission identifiers received before the matching admission reply.")
    (participants
     :initform      nil
     :accessor      workbench--participants
@@ -413,9 +414,9 @@ goal comes from the newest goal record seen in the history and in live events."
           (workbench-pending workbench)       nil
           (workbench--first-submission workbench) nil
           (workbench--refreshes workbench)        nil
-          (workbench--waiting workbench)          nil
-          (workbench--waiting-pathname workbench) nil
-          (workbench--waiting-read-at workbench)  0
+          (workbench--interactions workbench)     nil
+          (workbench--pending-counts workbench)   nil
+          (workbench--early-work workbench)       nil
           (workbench--digest workbench)           nil
           (workbench--goal-record workbench)      nil
           (workbench-console-scroll workbench)    0
@@ -425,9 +426,9 @@ goal comes from the newest goal record seen in the history and in live events."
           (workbench-notice workbench)        nil))
   nil)
 
-(-> workbench-open (workbench &key (:channel (or null string)) (:directory (or null string)) (:new-p boolean))
-    null)
-(defun workbench-open (workbench &rest selection &key channel directory new-p)
+(-> workbench-open
+    (workbench &key (:channel (or null string)) (:directory (or null string)) (:new-p boolean) (:resume (or null session))) null)
+(defun workbench-open (workbench &rest selection &key channel directory new-p resume)
   "Open CHANNEL, or select the latest channel in DIRECTORY. With NEW-P create a channel if CHANNEL does not exist."
   (let ((old (workbench-session workbench)))
     (when old
@@ -435,7 +436,7 @@ goal comes from the newest goal record seen in the history and in live events."
   (incf (workbench-generation workbench))
   (workbench--reset-channel workbench)
   (setf (workbench-attachment workbench) ':opening
-        (workbench--open-request workbench) selection
+        (workbench--open-request workbench) (if resume (list :channel channel :directory directory :new-p new-p) selection)
         (workbench-overlay workbench)    nil)
   (unless (workbench-demo-p workbench)
     (setf (workbench-session workbench)
@@ -445,7 +446,8 @@ goal comes from the newest goal record seen in the history and in live events."
                         :directory  (or directory
                                         (and (null channel)
                                              (world-working-directory (workbench-world workbench))))
-                         :new-p     new-p)))
+                        :new-p      new-p
+                        :resume     resume)))
   (workbench-redraw workbench)
   nil)
 
@@ -465,7 +467,8 @@ goal comes from the newest goal record seen in the history and in live events."
            (workbench-open-picker workbench))
           ((eq (workbench-attachment workbench) ':closed)
            (workbench-open workbench :channel (workbench-channel workbench)
-                           :directory (workbench-directory workbench) :new-p t))
+                           :directory (workbench-directory workbench) :new-p t
+                           :resume            (workbench-session workbench)))
           (t
            (apply #'workbench-open workbench (workbench--open-request workbench))))
     (when resend-p
@@ -538,22 +541,40 @@ regardless of which channel is shown when the function returns."
   (workbench-redraw workbench)
   nil)
 
+(-> workbench-rename-channel-agent (workbench string string) null)
+(defun workbench-rename-channel-agent (workbench channel name)
+  "Find the agent of CHANNEL and submit its rename on the open channel."
+  (let ((world (workbench-world workbench)))
+    (cond
+      ((not (workbench-attached-p workbench))
+       (setf (workbench-notice workbench) "open a channel before renaming an agent")
+       (workbench-redraw workbench))
+      ((equal channel (workbench-channel workbench))
+       (workbench-submit workbench (format nil "(rename ~S)" name) :steer-p t))
+      (t
+       (workbench-run-aside
+        workbench ':rename-agent
+        (lambda ()
+          (let ((agent (find-if (lambda (participant)
+                                  (and (eq (getf participant :kind) ':agent)
+                                       (equal (getf participant :residence) channel)))
+                                (world-participants world))))
+            (when agent
+              (format nil "(rename ~S ~S)" (getf agent :identifier) name))))
+        :generation (workbench-generation workbench)))))
+  nil)
+
 (-> workbench-delete-channel (workbench string) null)
 (defun workbench-delete-channel (workbench channel)
-  "Delete CHANNEL, the channels nested in it and their histories. If CHANNEL is the channel shown, leave it first."
-  (when (equal channel (workbench-channel workbench))
-    (workbench-leave workbench))
-  (let ((world (workbench-world workbench)))
-    (workbench-run-aside
-     workbench (list ':delete-channel channel)
-     (lambda ()
-       ;; A channel that was just left is released a moment later, so retry a few times.
-       (loop for attempt from 1
-             do (handler-case (return (world-delete-channel world channel))
-                  (client-error (condition)
-                    (if (< attempt 6)
-                        (sleep 1/2)
-                        (error condition))))))))
+  "Ask the server to confirm deletion of CHANNEL and its subtree."
+  (cond
+    ((not (autolith::identifier-p channel))
+     (setf (workbench-notice workbench) "invalid channel identifier"))
+    ((sidebar--home-p workbench channel)
+     (setf (workbench-notice workbench) "the inbox cannot be deleted"))
+    (t
+     (workbench-submit workbench (format nil "(delete ~S)" channel) :steer-p t)))
+  (workbench-redraw workbench)
   nil)
 
 (-> workbench-new-channel (workbench &key (:directory (or null string))) null)
@@ -675,7 +696,7 @@ more after the answer arrives, because only the last answer matters."
         (cons "new" 'workbench-new-channel)
         (cons "delete" (lambda (workbench)
                          (when (workbench-channel workbench)
-                           (sidebar-confirm-delete workbench (workbench-channel workbench))))))
+                            (workbench-delete-channel workbench (workbench-channel workbench))))))
   "A list of the commands that open a view of the window if they are given no argument. Each entry is (NAME . FUNCTION). FUNCTION is called with the workbench and opens the view. In the terminal, these commands open a picker or a page.")
 
 (defparameter *terminal-only-commands*
@@ -717,8 +738,9 @@ TEXT is a Lisp form such as (model). The name is NIL if TEXT is not a form."
   (setf (workbench--first-submission workbench) submission)
   nil)
 
-(-> workbench-submit (workbench string &key (:steer-p boolean) (:images list) (:start-p boolean) (:first-p boolean)) boolean)
-(defun workbench-submit (workbench text &key steer-p images start-p first-p)
+(-> workbench-submit
+    (workbench string &key (:steer-p boolean) (:queue-p boolean) (:images list) (:start-p boolean) (:first-p boolean)) boolean)
+(defun workbench-submit (workbench text &key steer-p queue-p images start-p first-p)
   "Send TEXT with IMAGES to the channel. Return T if the composer can be cleared now.
 
 With START-P, submit from the composer, starting a channel from the picker if
@@ -758,7 +780,7 @@ composer until the agent takes it up."
            (setf (workbench--first-submission workbench) (list text images identifier)))
          (unless (workbench--command-p trimmed)
            (setf (workbench-pending workbench)
-                 (append (workbench-pending workbench) (list (list identifier trimmed steer-p)))))
+                 (append (workbench-pending workbench) (list (list identifier trimmed steer-p t)))))
          ;; Show the output of a command under the command.
          (setf (projector-invocation (workbench-projector workbench))
                (and (workbench--command-p trimmed) trimmed))
@@ -769,10 +791,10 @@ composer until the agent takes it up."
              (setf (workbench-history workbench)
                    (subseq history 0 (min (length history) *history-recall-limit*)))))
          (session-submit session trimmed
-                         :images     images
-                         :steer-p    steer-p
-                         :identifier identifier
-                         :request    (list ':submit identifier))
+                         :images  images
+                         :steer-p steer-p
+                          :source (and queue-p ':queue)
+                         :request (list ':submit identifier))
          (document-scroll-to-end (workbench-document workbench))
          (workbench-redraw workbench)
          t)))))
@@ -782,36 +804,26 @@ composer until the agent takes it up."
   "Stop the running turn of the channel."
   (let ((session (workbench-session workbench)))
     (when (and session (workbench-attached-p workbench))
-      (session-cancel session)))
+      (session-cancel session (getf (workbench-status workbench) :turn-token))))
   nil)
 
-(-> workbench-answer (workbench string) null)
-(defun workbench-answer (workbench value)
-  "Answer the waiting approval with the choice VALUE."
+(-> workbench-answer (workbench list) null)
+(defun workbench-answer (workbench option)
+  "Send the action and value of OPTION for the displayed approval."
   (let ((session  (workbench-session workbench))
         (approval (workbench-approval workbench)))
-    (when (and session approval)
-      (session-answer session (getf approval :id) value)
-      (setf (workbench-approval workbench) nil)
-      (workbench-redraw workbench)))
+    (when (and session approval (member option (getf approval :options)))
+      (session-answer session approval (or (getf option :action) ':choose) :value (getf option :value))))
   nil)
 
-(-> workbench-set-mode (workbench keyword) null)
-(defun workbench-set-mode (workbench mode)
-  "Select the permission MODE of the channel."
-  (let ((session (workbench-session workbench)))
-    (when (and session (workbench-attached-p workbench))
-      (session-set-mode session mode)))
-  nil)
-
-(-> workbench-invoke (workbench string string) null)
-(defun workbench-invoke (workbench name input)
-  "Run the command NAME of the channel with the argument text INPUT."
+(-> workbench-invoke (workbench string string &key (:provider (or null string))) null)
+(defun workbench-invoke (workbench name input &key provider)
+  "Run NAME with INPUT. For a model selection include the chosen PROVIDER."
   (let ((session (workbench-session workbench)))
     (if (and session (workbench-attached-p workbench))
         (session-operation session "_autolith/invoke"
-                           :params  (portable-object "operation" name
-                                                     "arguments" (portable-object "input" input))
+                           :params  (portable-object "operation" name "arguments"
+                                                     (if provider (list input :provider provider) (list input)))
                            :request (list ':invoke name input))
         (progn
           (setf (workbench-notice workbench) "Not attached to a channel yet.")
@@ -883,7 +895,7 @@ composer until the agent takes it up."
     (when (and known (not (equal known (getf status :cwd))))
       (workbench-refresh workbench "_autolith/state")))
   (setf (workbench-status workbench) status)
-  (let ((working-p (and (member (getf status :state) '(:active :working :cancelling)) t)))
+  (let ((working-p (not (null (member (getf status :state) '(:running :cancelling))))))
     (unless (eq working-p (workbench-working-p workbench))
       (setf (workbench-working-p workbench)     working-p
             (workbench-working-since workbench) (and working-p (get-universal-time)))))
@@ -892,113 +904,129 @@ composer until the agent takes it up."
       (setf (lightfast:label window) (format nil "~A - Autolith" (workbench-title workbench)))))
   nil)
 
-(defparameter *waiting-poll-seconds* 3/2
-  "The interval in seconds between readings of the snapshot of waiting messages.")
-
 (-> workbench-waiting (workbench) list)
 (defun workbench-waiting (workbench)
-  "Return the messages that the channel has not taken up yet, the oldest first. Each message is a list (TEXT STEER-P).
+  "Return waiting inputs as rows of (TEXT STEER-P). Use counts for inputs whose text is unavailable."
+  (let* ((counts (workbench--pending-counts workbench))
+         (own    (workbench-pending workbench))
+         (queued (max 0 (- (getf counts :queued 0) (count-if-not #'third own))))
+         (steers (max 0 (- (getf counts :steering 0) (count-if #'third own)))))
+    (append (loop for (nil text steer-p) in own collect (list text steer-p))
+            (when (plusp queued) (list (list (format nil "~D queued from other clients" queued) nil)))
+            (when (plusp steers) (list (list (format nil "~D steering from other clients" steers) t))))))
 
-The list contains the messages in the snapshot of the channel from all
-senders. The messages sent from this window that are missing from the
-snapshot follow."
-  (let ((known (workbench--waiting workbench)))
-    (append known
-            (loop for (nil text steer-p) in (workbench-pending workbench)
-                  unless (find text known :key #'first :test #'equal)
-                    collect (list text steer-p)))))
-
-(-> workbench-poll-waiting (workbench &key (:now-p boolean)) null)
-(defun workbench-poll-waiting (workbench &key now-p)
-  "Read the snapshot of waiting messages of the channel again on another thread. Only read it if the last reading is old or if NOW-P is true."
-  (let ((channel (workbench-channel workbench))
-        (now     (get-internal-real-time)))
-    (when (and channel
-               (workbench-attached-p workbench)
-               (not (workbench-demo-p workbench))
-               (or now-p
-                   (>= (- now (workbench--waiting-read-at workbench))
-                       (* *waiting-poll-seconds* internal-time-units-per-second))))
-      (setf (workbench--waiting-read-at workbench) now)
-      (let ((configuration (world-configuration (workbench-world workbench)))
-            (known         (workbench--waiting-pathname workbench)))
-        (workbench-run-aside
-         workbench (list ':waiting channel)
-         (lambda ()
-           ;; A channel only has a snapshot after it has a history. Look for the
-           ;; file until it exists.
-           (let ((pathname (or known (history-pending-pathname configuration channel))))
-             (list pathname (and pathname (history-pending-inputs pathname channel)))))))))
+(-> workbench--show-native-approval (workbench) null)
+(defun workbench--show-native-approval (workbench)
+  "Show the first pending approval and use the choice identifiers supplied by the server."
+  (let* ((descriptor (find ':approval (workbench--interactions workbench)
+                           :key (lambda (item) (getf item :kind))))
+         (content    (getf descriptor :content))
+         (actions    (getf descriptor :actions))
+         (cancel     (find ':cancel actions :key (lambda (item) (getf item :id)))))
+    (setf (workbench-approval workbench)
+          (when descriptor
+            (list :id       (getf descriptor :id)
+                  :revision (getf descriptor :revision)
+                  :kind     (getf content :kind)
+                  :title    (getf descriptor :title)
+                  :entry    (getf content :entry)
+                  :options  (append
+                             (loop for choice in (getf content :choices)
+                                   collect (list :value       (getf choice :id)
+                                                 :name        (getf choice :label)
+                                                 :description (getf choice :description)))
+                             (when cancel
+                               (list (list :action ':cancel :name (getf cancel :label)))))))))
   nil)
 
-(-> workbench--take-waiting (workbench string list) boolean)
-(defun workbench--take-waiting (workbench channel reading)
-  "Store READING, which is a list of the snapshot file of CHANNEL and the messages waiting in it. Return T if the waiting messages changed.
+(-> workbench--native-state (workbench list) null)
+(defun workbench--native-state (workbench state)
+  "Apply the native channel STATE to the window."
+  (setf (workbench-state workbench) (session--portable-value state))
+  (workbench--note-status workbench
+                          (list :state              (getf state :turn-state)
+                                :turn-token         (getf state :turn-token)
+                                :cwd                (getf state :workspace)
+                                :permission-mode    (getf state :permission-mode)
+                                :conversation-title (getf state :title)
+                                :model              (getf state :model)
+                                :reasoning-effort   (getf state :effort)
+                                :job-live-count     (getf state :live-job-count)))
+  (when (getf state :pending-input)
+    (setf (workbench--pending-counts workbench) (getf state :pending-input)))
+  nil)
 
-A reading for a channel other than the channel shown is dropped."
-  (when (equal channel (workbench-channel workbench))
-    (destructuring-bind (pathname waiting) reading
-      (setf (workbench--waiting-pathname workbench) pathname)
-      (unless (equal waiting (workbench--waiting workbench))
-        (setf (workbench--waiting workbench) waiting)
-        t))))
-
-(-> workbench--drop-pending (workbench t) null)
-(defun workbench--drop-pending (workbench submission)
-  "Remove the pending message identified by SUBMISSION, which is a property list with an :ID."
-  (let ((identifier (and (listp submission) (getf submission :id))))
-    (when identifier
-      (setf (workbench-pending workbench)
-            (remove identifier (workbench-pending workbench) :key #'first :test #'equal))))
+(-> workbench--native-transcript (workbench list) null)
+(defun workbench--native-transcript (workbench fields)
+  "Replace the transcript with the records in FIELDS. Preserve the open rows."
+  (let* ((transcript (workbench-transcript workbench))
+         (entries    (native-transcript-entries (getf fields :records))))
+    (dolist (entry entries)
+      (let ((old (transcript-find transcript (entry-identifier entry))))
+        (when old
+          (setf (entry-expanded-p entry) (entry-expanded-p old)
+                (entry-revision entry) (1+ (entry-revision old))))))
+    (transcript-clear transcript)
+    (dolist (entry entries)
+      (transcript-append transcript entry)))
+  (setf (document-more-p (workbench-document workbench)) (getf fields :more-p))
   nil)
 
 (-> workbench--channel-event (workbench list) null)
 (defun workbench--channel-event (workbench payload)
-  "Apply PAYLOAD, which is one event of the structured client protocol, to WORKBENCH."
-  (let ((fields (rest payload)))
-    (projector-apply (workbench-projector workbench) payload)
+  "Apply a native subscription event or transcript update to WORKBENCH."
+  (let* ((fields (rest payload))
+         (data   (getf fields :data)))
     (case (first payload)
-      (:state
-       (workbench--note-status workbench (rest (getf fields :state))))
-      (:approval
-       (setf (workbench-approval workbench)
-             (list :id      (getf fields :id)
-                   :kind    (getf fields :kind)
-                   :title   (getf fields :title)
-                   :entry   (getf fields :entry)
-                   :options (getf fields :options))))
-      (:approval-settled
-       (when (equal (getf fields :id) (getf (workbench-approval workbench) :id))
-         (setf (workbench-approval workbench) nil)))
-      (:work-started
-       (workbench--drop-pending workbench (getf fields :submission))
-       (unless (workbench-working-p workbench)
-         (setf (workbench-working-p workbench)     t
-               (workbench-working-since workbench) (get-universal-time))))
-      (:work-finished
-       (workbench--drop-pending workbench (getf fields :submission))
-       (when (getf fields :idle-p)
-         (setf (workbench-working-p workbench)     nil
-               (workbench-working-since workbench) nil
-               (workbench-approval workbench)      nil))
-       (workbench-refresh workbench "_autolith/state")
-       (workbench-refresh-jobs workbench))
-      (:record
-       (let ((record (getf fields :record)))
-         (when (eq (first record) ':message)
-           (workbench--drop-pending workbench (getf (rest record) :submission))
-           ;; A job that reports back has finished, so fetch the jobs again.
-           (when (getf (rest record) :job-completion)
-             (workbench-refresh-jobs workbench)))
-         (when (eq (first record) ':goal)
-           (setf (workbench--goal-record workbench)
-                 (records-newest-goal (list record) (workbench--goal-record workbench)))
-           (workbench-refresh workbench "_autolith/state"))))
-      (:status
-       (when (member (getf fields :status) '(:provider-request-completed :compaction-completed))
-         (workbench-refresh workbench "_autolith/state"))
-       (when (eq (getf fields :status) ':tool-call-completed)
-         (workbench-refresh-jobs workbench)))))
+      (:native-transcript
+       (workbench--native-transcript workbench fields))
+      (:event
+       (case (getf fields :topic)
+         (:state
+          (workbench--native-state workbench data))
+         (:interactions
+          (setf (workbench--interactions workbench) data)
+          (workbench--show-native-approval workbench))
+         ((:interaction-opened :interaction-updated :interaction-settled)
+          (let* ((identifier (getf data :id))
+                 (revision   (getf data :revision))
+                 (entries    (workbench--interactions workbench))
+                 (old        (find identifier entries :test #'equal :key (lambda (item) (getf item :id))))
+                 (previous   (getf old :revision)))
+            (if (eq (getf fields :topic) ':interaction-settled)
+                (when (and old (eql revision previous))
+                  (setf (workbench--interactions workbench) (remove old entries)))
+                (when (or (null old) (> revision previous))
+                  (setf (workbench--interactions workbench)
+                        (if old (substitute data old entries) (append entries (list data)))))))
+          (workbench--show-native-approval workbench))
+         (:navigate
+          (let ((channel (getf data :channel-id)))
+            (when channel
+              (workbench-open workbench :channel channel))))
+         (:detach
+          (workbench-leave workbench))
+         (:prefill
+          (let ((text (getf data :text)))
+            (when (stringp text)
+              (setf (composer-text workbench) text
+                    (workbench-history-index workbench) nil)
+              (composer-caret-to-end workbench))))
+         (:activities
+          (setf (getf (workbench-status workbench) :job-live-count) (getf data :live-job-count))
+          (workbench-refresh-jobs workbench))
+         (:pending-input
+          (setf (workbench--pending-counts workbench) data))
+         ((:work-started :work-finished)
+          (let* ((identifier (getf data :submission-id))
+                 (pending    (workbench-pending workbench)))
+            (when identifier
+              (unless (find identifier pending :key #'first :test #'equal)
+                (when (some #'fourth pending)
+                  (pushnew identifier (workbench--early-work workbench) :test #'equal)))
+              (setf (workbench-pending workbench) (remove identifier pending :key #'first :test #'equal))))
+          (when (eq (getf fields :topic) ':work-finished)
+            (workbench-refresh-jobs workbench)))))))
   nil)
 
 (-> workbench--attachment-event (workbench attachment-event) null)
@@ -1010,18 +1038,8 @@ A reading for a channel other than the channel shown is dropped."
        (setf (workbench-attachment workbench) ':opening
              (workbench-progress workbench)   detail))
       (:attached
-       (let ((projector (workbench-projector workbench)))
-         (setf (workbench-attachment workbench)   ':attached
-               (workbench-progress workbench)     nil
-               (projector-channel projector)      (ui-event-channel event)
-               (projector-boundary projector)     (or (getf detail :record-sequence) 0)
-               (projector-image-root projector)   (getf detail :image-root)
-               (workbench--goal-record workbench) (records-newest-goal
-                                                   (list (getf detail :goal-record))
-                                                   (workbench--goal-record workbench))
-               ;; Show a request that is in progress at the attachment from the records.
-               (projector-catch-up-p projector)   (and (getf (getf detail :status) :active-turn-p) t)))
-       (workbench--note-status workbench (getf detail :status))
+       (setf (workbench-attachment workbench) ':attached
+             (workbench-progress workbench) nil)
        (setf (world-current-channel (workbench-world workbench)) (ui-event-channel event))
        (workbench-refresh workbench "_autolith/state" "_autolith/operations" "_autolith/settings"
                           "_autolith/models")
@@ -1041,7 +1059,7 @@ A reading for a channel other than the channel shown is dropped."
              (workbench-attachment workbench) ':closed
              (workbench-working-p workbench)  nil
              (workbench-approval workbench)   nil
-             (workbench-failure workbench)    (or detail "The channel closed.")))))
+             (workbench-failure workbench)    (or (workbench-failure workbench) detail "The channel closed.")))))
   nil)
 
 (-> workbench--result-event (workbench result-event) boolean)
@@ -1054,6 +1072,13 @@ A reading for a channel other than the channel shown is dropped."
     (when (stringp request)
       (workbench--refreshed workbench request))
     (cond
+      ((and (eq (result-event-outcome event) ':unknown)
+            (not (and (consp request) (eq (first request) ':submit))))
+       (setf (workbench-notice workbench) (result-event-report event)))
+      ((eq request ':mention)
+       (if (and ok-p value)
+           (workbench-open workbench :channel value)
+           (setf (workbench-notice workbench) (or (result-event-report event) "no channel for this participant"))))
       ((eq request ':open-picker)
        (setf (workbench-progress workbench) nil
              (workbench-attachment workbench) (if ok-p ':none ':failed)
@@ -1092,35 +1117,21 @@ A reading for a channel other than the channel shown is dropped."
                  (format nil "(~A ~A) failed: ~A" (second request) (third request)
                          (or (result-event-report event) "the channel refused it")))))
       ((and (consp request) (eq (first request) ':set-setting))
-       (destructuring-bind (name &optional choice again-p) (rest request)
-         (cond
-           (ok-p
-            (workbench-refresh workbench "_autolith/state" "_autolith/settings"))
-           ;; The structured setter refuses strings for choices with keyword
-           ;; values. The settings command reads the value as it is spelled, so
-           ;; retry with that command.
-           ((and (stringp choice) (not again-p) (workbench-session workbench)
-                 (not (session-native-command "_autolith/set-setting")))
-            (session-operation (workbench-session workbench) "_autolith/invoke"
-                               :params  (portable-object
-                                         "operation" "settings"
-                                         "arguments" (portable-object "input" (format nil "~A ~A" name choice)))
-                               :request (list ':set-setting name choice t)))
-           (t
-            (setf (workbench-notice workbench)
-                  (format nil "Could not change ~A: ~A" name
-                          (or (result-event-report event) "the channel refused.")))))))
-      ((and (consp request) (eq (first request) ':delete-channel))
-       (unless ok-p
-         (setf (workbench-notice workbench)
-               (or (result-event-report event) "The channel could not be deleted."))))
+       (if ok-p
+           (workbench-refresh workbench "_autolith/state" "_autolith/settings")
+           (setf (workbench-notice workbench)
+                 (format nil "could not change ~A: ~A" (second request)
+                         (or (result-event-report event) "no reason given")))))
       ;; Repeated readings usually return the same value. Only redraw if it changed.
       ((eq request ':participants)
        (setf changed-p (and ok-p (not (equal value (workbench--participants workbench)))))
        (when changed-p
          (setf (workbench--participants workbench) value)))
-      ((and (consp request) (eq (first request) ':waiting))
-       (setf changed-p (and ok-p (workbench--take-waiting workbench (second request) value))))
+      ((eq request ':rename-agent)
+       (if (and ok-p value)
+           (workbench-submit workbench value :steer-p t)
+           (setf (workbench-notice workbench)
+                 (or (result-event-report event) "the selected channel has no agent to rename"))))
       ((and (consp request) (eq (first request) ':read))
        (panel-take-read workbench request
                         :value  value
@@ -1153,14 +1164,26 @@ A reading for a channel other than the channel shown is dropped."
            (when (and ok-p (workbench--same-draft-p workbench submission))
              (setf (workbench-attachments workbench) nil
                    (composer-text workbench) ""))))
+       (let ((pending (find (second request) (workbench-pending workbench) :key #'first :test #'equal)))
+         (when pending
+           (let ((identifier (and ok-p (getf value :submission-id))))
+             (setf (workbench-pending workbench)
+                   (if (and identifier (member (getf value :status) '(:queued :steering :pending-delivery))
+                            (not (member identifier (workbench--early-work workbench) :test #'equal)))
+                       (substitute (list identifier (second pending) (third pending)) pending
+                                   (workbench-pending workbench) :test #'eq)
+                       (remove pending (workbench-pending workbench) :test #'eq))))))
+       (unless (some #'fourth (workbench-pending workbench))
+         (setf (workbench--early-work workbench) nil))
        (unless ok-p
-         (setf (workbench-pending workbench)
-               (remove (second request) (workbench-pending workbench) :key #'first :test #'equal)
-               (workbench-notice workbench)
-               (format nil "Not sent: ~A" (or (result-event-report event) "the channel refused.")))))
+         (setf (workbench-notice workbench)
+               (or (result-event-report event) "could not send the message"))))
       ((not ok-p)
        (when (result-event-report event)
          (setf (workbench-notice workbench) (result-event-report event)))))
+    ;; The route may close before or after the pending request reports its loss.
+    (when (eq (result-event-outcome event) ':unknown)
+      (setf (workbench-failure workbench) (result-event-report event)))
     changed-p))
 
 (-> workbench-apply (workbench ui-event) null)

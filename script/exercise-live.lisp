@@ -338,16 +338,22 @@ not be changed by the exercise."
 
 ;;;; -- The Exercise --
 
-(-> exercise-live--until (workbench function &key (:seconds real)) boolean)
-(defun exercise-live--until (workbench predicate &key (seconds 60))
-  "Apply the events from the channel until PREDICATE is true. Returns T if PREDICATE became true within SECONDS."
+(-> exercise-live--until (workbench function &key (:seconds real) (:observe (or null function))) boolean)
+(defun exercise-live--until (workbench predicate &key (seconds 60) observe)
+  "Apply events until PREDICATE is true or SECONDS elapse. Call OBSERVE on each queued event if given."
   (let ((deadline (+ (get-internal-real-time) (round (* seconds internal-time-units-per-second)))))
     (loop
       (when (funcall predicate)
         (return t))
       (when (> (get-internal-real-time) deadline)
         (return nil))
-      (main--settle workbench 0.2))))
+      (if observe
+          (progn
+            (dolist (event (ui-queue-drain (workbench-queue workbench)))
+              (funcall observe event)
+              (workbench-apply workbench event))
+            (lightfast:wait 0.05))
+          (main--settle workbench 0.2)))))
 
 (-> exercise-live--type (workbench string integer) null)
 (defun exercise-live--type (workbench text code)
@@ -378,8 +384,9 @@ not be changed by the exercise."
 
 (-> exercise-live--idle-p (workbench) boolean)
 (defun exercise-live--idle-p (workbench)
-  "Return T if the channel is not working and has no pending approval or pending messages."
-  (and (not (workbench-working-p workbench))
+  "Return T if the channel is attached and has no active or pending work."
+  (and (workbench-attached-p workbench)
+       (not (workbench-working-p workbench))
        (null (workbench-approval workbench))
        (null (workbench-pending workbench))))
 
@@ -397,24 +404,282 @@ not be changed by the exercise."
                (and (equal (workbench-channel workbench) (getf row :id)) (getf row :current-p)))
              (sidebar-entries workbench))))
 
-(-> exercise-live--kill-server (workbench string) null)
-(defun exercise-live--kill-server (workbench root)
-  "Kill the mock server after locating its process lease inside ROOT."
-  (let* ((world (workbench-world workbench))
-         (pid   (getf (nthcdr 2 (world--entry world)) :pid))
-         (lease (autolith::world-server-lock-pathname (world-configuration world))))
-    (assert (and (integerp pid) (> pid 1)
-                 (uiop:string-prefix-p (format nil "~A/" root) (namestring (truename lease)))))
-    (uiop:run-program (list "kill" "-KILL" (princ-to-string pid))))
+(-> exercise-live--native-status (workbench) null)
+(defun exercise-live--native-status (workbench)
+  "Submit (status) and check the Lisp input and plain status panel records."
+  (let (panel-p)
+    (exercise-live--type workbench "(status)" #xff0d)
+    (exercise-expect
+     "(status) produces a Lisp input record followed by a plain status panel"
+     (exercise-live--until
+      workbench (lambda () panel-p)
+      :observe (lambda (event)
+                 (when (typep event 'channel-event)
+                   (destructuring-bind (kind &rest fields) (channel-event-payload event)
+                     (when (eq kind ':native-transcript)
+                       (loop with input-p = nil
+                             for record in (getf fields :records)
+                             for body = (getf record :data)
+                             for text = (getf body :text)
+                             do (case (getf record :kind)
+                                  (:input
+                                   (when (and (eq (getf body :format) ':lisp) (equal text "(status)"))
+                                     (setf input-p t)))
+                                  (:notice
+                                   (when (and input-p (eq (getf body :format) ':plain)
+                                              (stringp text) (search "mock-1" text))
+                                     (setf panel-p t))))))))))))
+  nil)
+
+(-> exercise-live--native-mode (workbench) null)
+(defun exercise-live--native-mode (workbench)
+  "Choose Auto in the permission menu and read it back from native settings."
+  (exercise--draw workbench)
+  (exercise-expect "click the permission chip" (exercise--click workbench ':mode))
+  (let* ((menu (workbench-overlay workbench))
+         (auto (and menu (find ':auto (overlay-choices menu) :key #'choice-value))))
+    (exercise-expect "the permission menu offers Auto" auto)
+    (when auto (overlay-choose workbench auto)))
+  (exercise-expect "the selected permission mode appears in the channel settings"
+                   (exercise-live--until
+                    workbench
+                    (lambda ()
+                      (let ((row (find "permission-mode" (workbench-settings workbench)
+                                       :test #'equal :key (lambda (setting) (portable-get setting "name")))))
+                        (and (eq (workbench-permission-mode workbench) ':auto)
+                             (equal "auto" (portable-get row "value")))))
+                    :seconds 30))
+  (exercise-live--picture workbench "live-permissions")
+  nil)
+
+(-> exercise-live--drop-socket (workbench) null)
+(defun exercise-live--drop-socket (workbench)
+  "Shut down the current TCP socket without unsubscribing or stopping the server."
+  (let* ((connection (world--connection (workbench-world workbench)))
+         (socket     (autolith::world-mux-connection-socket connection)))
+    (sb-bsd-sockets:socket-shutdown socket :direction ':io))
+  nil)
+
+(-> exercise-live--native-reconnect (workbench) null)
+(defun exercise-live--native-reconnect (workbench)
+  "Drop the TCP socket and check that retry resumes the operation scope."
+  (let* ((world      (workbench-world workbench))
+         (connection (world--connection world))
+         (hello      (autolith::world-mux-connection-hello connection))
+         (channel    (workbench-channel workbench)))
+    ;; Compare an acknowledged open with its receipt after losing the socket.
+    (let* ((ticket    (autolith::world-mux-begin-call connection ':open :fields (list :channel channel)))
+           (reply     (autolith::world-mux-await-call connection ticket))
+           (operation (autolith::world-mux-ticket-operation-id ticket)))
+      (exercise-live--drop-socket workbench)
+      (autolith::world-mux-await-closed connection)
+      (exercise-expect "the server returns the original open receipt after TCP loss"
+                       (and (equal channel (getf reply :channel-id))
+                            (equal (list :result reply) (world--receipt world hello operation)))))
+    (exercise-expect "the attachment closes after TCP loss"
+                     (exercise-live--until workbench
+                                           (lambda () (eq (workbench-attachment workbench) ':closed))))
+    (workbench-retry workbench)
+    (exercise-expect "after retry, the same channel is open on a new connection to the same server"
+                     (exercise-live--until
+                      workbench
+                      (lambda ()
+                        (let* ((next  (world--connection world))
+                               (reply (autolith::world-mux-connection-hello next)))
+                          (and (workbench-attached-p workbench) (not (eq next connection))
+                               (equal channel (workbench-channel workbench))
+                               (equal (getf hello :server-id) (getf reply :server-id))
+                               (not (equal (getf hello :connection-id) (getf reply :connection-id))))))))
+    (exercise-expect "the operation scope is the same on the new connection"
+                     (let ((scope (getf hello :operation-scope)))
+                       (and (stringp scope)
+                            (equal scope (getf (autolith::world-mux-connection-hello
+                                                (world--connection world)) :operation-scope))))))
+  nil)
+
+(-> exercise-live--delete-child (workbench) string)
+(defun exercise-live--delete-child (workbench)
+  "Register a saved child with one message in the exercise world."
+  (let* ((configuration (world-configuration (workbench-world workbench)))
+         (root          (concatenate 'string (exercise-live--world-root) "/"))
+         (parent        (workbench-channel workbench)))
+    (unless (and parent
+                 (every (lambda (path) (uiop:string-prefix-p root (namestring path)))
+                        (list (autolith::configuration-world-path configuration)
+                              (autolith::configuration-conversation-root configuration)))
+                 (autolith::world-channel-find (autolith::world-load configuration) parent))
+      (error 'client-error :message "The exercise parent is not in the temporary world."))
+    (let ((child (autolith::conversation-create configuration :parent-identifier parent
+                                                             :agent-name         "delete-child")))
+      (autolith::conversation-append-user-message child "Delete this child with its parent.")
+      (autolith::world-register-conversation configuration child)
+      (autolith::conversation-identifier child))))
+
+(-> exercise-live--native-delete (workbench) null)
+(defun exercise-live--native-delete (workbench)
+  "Dismiss deletion once, then confirm it from the channel being deleted."
+  (let* ((channel (workbench-channel workbench))
+         (world   (workbench-world workbench))
+         (parent  (world-request world ':resolve :designator channel))
+         (child   (exercise-live--delete-child workbench)))
+    (exercise-expect "the server can resolve a child registered after its parent was looked up"
+                     (and (equal channel (getf parent :channel-id))
+                          (equal child (getf (world-request world ':resolve :designator child) :channel-id))))
+    (exercise-expect "the saved child has history before it is opened"
+                     (getf (world-request world ':history :channel-id child :limit 1) :records))
+    (dolist (action '(:cancel :choose))
+      (exercise--draw workbench)
+      (exercise-expect "click Delete in the channel toolbar" (exercise--click workbench ':delete-channel))
+      (exercise-expect "a confirmation request arrives from the server"
+                       (exercise-live--until workbench
+                                             (lambda () (eq (getf (workbench-approval workbench) :kind)
+                                                            ':channel-deletion))))
+      (let ((option (find-if (lambda (item)
+                              (if (eq action ':cancel) (eq (getf item :action) action)
+                                  (equal (getf item :value) "remove")))
+                            (getf (workbench-approval workbench) :options))))
+        (exercise--draw workbench)
+        (exercise-expect "click the selected option in the confirmation prompt"
+                         (and option (exercise--click workbench (list ':approval (getf option :action)
+                                                                       (getf option :value))))))
+      (when (eq action ':cancel)
+        (exercise-expect "dismissing Delete leaves the channel open"
+                         (exercise-live--until workbench
+                                               (lambda ()
+                                                 (and (null (workbench-approval workbench))
+                                                      (workbench-attached-p workbench)
+                                                      (equal channel (workbench-channel workbench))))))))
+    (exercise-expect "confirming Delete opens the inbox and removes the old channel"
+                     (exercise-live--until workbench
+                                           (lambda ()
+                                             (and (workbench-attached-p workbench)
+                                                  (sidebar--home-p workbench (workbench-channel workbench))
+                                                  (not (find channel (sidebar-entries workbench) :test #'equal
+                                                             :key                                      (lambda (row) (getf row :id))))))))
+    (exercise-expect "the catalogue entry and saved history of the child are gone"
+                     (let* ((configuration (world-configuration world))
+                            (identity      (autolith::conversation-pathname-for-id configuration child)))
+                       (and (not (autolith::world-channel-find (autolith::world-load configuration) child))
+                            (null (autolith::conversation-storage-active-pathname identity)))))
+    (workbench-delete-channel workbench (workbench-channel workbench))
+    (exercise-expect "the inbox cannot be deleted"
+                     (and (equal (workbench-notice workbench) "the inbox cannot be deleted")
+                          (null (workbench-approval workbench)))))
+  nil)
+
+(-> exercise-live--launcher (workbench string string) null)
+(defun exercise-live--launcher (workbench root directory)
+  "Open the current channel in a second AUI process and send a prompt through it."
+  (let ((shot    (format nil "~A/client.png" root))
+        (program (namestring (asdf:system-relative-pathname :aui "script/run")))
+        (text    "Message from the framed AUI client."))
+    (uiop:run-program (list (installation-program) "client" "--" program "--client" "-C" directory
+                            "--size" "900x650" "--shot" shot "--shot-after" "3" "--prompt" text
+                            "open" (workbench-channel workbench))
+                      :output ':interactive :error-output ':interactive)
+    (exercise-expect "the framed AUI client sends its prompt to the selected channel"
+                     (and (probe-file shot)
+                          (exercise-live--until workbench
+                                                (lambda ()
+                                                  (find text (exercise-live--entries workbench 'user-entry)
+                                                        :key #'user-entry-text :test #'equal)))))
+    (exercise-live--until workbench (lambda () (not (workbench-working-p workbench)))))
+  nil)
+
+(-> exercise-live--native-history (workbench) null)
+(defun exercise-live--native-history (workbench)
+  "Load an older page from a two-record cut on the live channel."
+  (let* ((world   (workbench-world workbench))
+         (channel (workbench-channel workbench))
+         (latest  (world-request world ':history :channel-id channel :limit 2))
+         (before  (getf latest :next-cursor))
+         (records (getf latest :records))
+         (queue   (make-ui-queue))
+         (session (make-instance 'session :world world :queue queue :generation 0 :identifier channel)))
+    (setf (session--records session) records
+          (session--history-cursor session) before)
+    (when before
+      (session--deliver-history session))
+    (let* ((event  (first (ui-queue-drain queue)))
+           (merged (and event (getf (rest (channel-event-payload event)) :records))))
+      (exercise-expect "the session prepends an older page to the two latest records"
+                       (and (= 2 (length records)) (> (length merged) 2)
+                            (equal records (last merged 2))
+                            (native-transcript--order< (getf (first merged) :order)
+                                                       (getf (first records) :order))))))
+  nil)
+
+(-> exercise-live--peer-answer (workbench string) null)
+(defun exercise-live--peer-answer (workbench value)
+  "Answer on a second connection and check that the original route receives the settlement."
+  (let* ((configuration (world-configuration (workbench-world workbench)))
+         (connection    (autolith::world-mux-connect (endpoint-from-launcher configuration)
+                                                     :capabilities '(:approvals)))
+         (approval      (workbench-approval workbench)))
+    (unwind-protect
+         (progn
+           (exercise-expect
+            "both connections reach the same server"
+            (equal (getf (autolith::world-mux-connection-hello connection) :server-id)
+                   (getf (autolith::world-mux-connection-hello (world--connection (workbench-world workbench)))
+                         :server-id)))
+          (multiple-value-bind (identifier started-p incarnation)
+              (autolith::world-client-open connection :channel (workbench-channel workbench))
+            (declare (ignore started-p))
+            (let* ((session (make-instance 'session :world (workbench-world workbench) :queue (make-ui-queue)
+                                                    :generation 0 :identifier identifier))
+                   (peer    (make-instance 'session-subscription :session session :identifier identifier
+                                                                  :connection connection
+                                                                  :fields     (list :incarnation incarnation :approves-p t)
+                                                                  :topics     '(:interaction-opened :interaction-updated
+                                                                                :interaction-settled))))
+              (unwind-protect
+                   (progn
+                     (autolith::channel-subscription-attach peer)
+                     (let ((reply     (autolith::channel-subscription-call
+                                       peer ':answer-interaction :interaction-id (getf approval :id)
+                                       :revision (getf approval :revision) :action ':choose :value value))
+                           (settled-p nil))
+                       (exercise-expect "the second connection can answer the approval"
+                                        (eq (getf reply :status) ':accepted))
+                       (exercise-expect
+                        "the original connection receives the approval settlement"
+                        (exercise-live--until workbench
+                                              (lambda () (and settled-p (null (workbench-approval workbench))))
+                                              :seconds 10
+                                              :observe
+                                              (lambda (event)
+                                                (when (typep event 'channel-event)
+                                                  (let* ((fields (rest (channel-event-payload event)))
+                                                         (data   (getf fields :data)))
+                                                    (when (and (eq (getf fields :topic) ':interaction-settled)
+                                                               (equal (getf data :id) (getf approval :id))
+                                                               (eql (getf data :revision) (getf approval :revision))
+                                                               (eq (getf data :status) ':accepted))
+                                                      (setf settled-p t))))))))
+                     (exercise-expect
+                      "the approved turn ends while both connections are open"
+                      (exercise-live--until workbench
+                                            (lambda () (exercise-live--idle-p workbench))
+                                            :seconds 25)))
+                 (session--release peer)))))
+      (autolith::world-mux-close connection)))
   nil)
 
 (-> exercise-live--rename (workbench string) null)
 (defun exercise-live--rename (workbench target)
-  "Rename the sidebar channel TARGET while another channel is open."
+  "Rename the agent in TARGET from another channel and check its participant ID."
   (let* ((current (workbench-channel workbench))
          (name    "renamed-from-sidebar")
-         (row     (find target (world-channel-rows (workbench-world workbench)) :test #'equal
-                        :key                                                          (lambda (entry) (getf entry :id)))))
+         (world   (workbench-world workbench))
+         (row     (find target (world-channel-rows world) :test #'equal
+                        :key                                    (lambda (entry) (getf entry :id))))
+         (agent   (find-if (lambda (participant)
+                            (and (eq (getf participant :kind) ':agent)
+                                 (equal (getf participant :residence) target)))
+                          (world-participants world))))
+    (exercise-expect "the rename target is a participant in a different channel"
+                     (and (not (equal current target)) (stringp (getf agent :identifier))))
     (window-show-sidebar workbench t)
     (setf (workbench-filter workbench) (channel-display-name target))
     (exercise--draw workbench)
@@ -440,7 +705,11 @@ not be changed by the exercise."
                              (some (lambda (entry)
                                      (and (equal target (getf entry :id))
                                           (equal name (getf entry :name))))
-                                   (world-channel-rows (workbench-world workbench))))))))
+                                   (world-channel-rows world))))))
+    (exercise-expect "the same participant ID has the new name"
+                     (let ((updated (find (getf agent :identifier) (world-participants world) :test #'equal
+                                          :key                                                      (lambda (participant) (getf participant :identifier)))))
+                       (equal name (getf updated :name)))))
   nil)
 
 (-> exercise-live-run () integer)
@@ -469,17 +738,10 @@ not be changed by the exercise."
       (window-show workbench)
       (unwind-protect
            (progn
-             ;; The world server is started by the first open. The start can take a long time.
-             (let ((command-p nil))
-               (exercise-expect "a world server is started and a channel is opened on the first start"
-                                (exercise-live--until workbench
-                                                      (lambda ()
-                                                        (when (equal (second (workbench-progress workbench))
-                                                                     "starting the world server")
-                                                          (setf command-p t))
-                                                        (workbench-attached-p workbench))
-                                                      :seconds 600))
-               (exercise-expect "the world server was started by the autolith command" command-p))
+             (exercise-expect "the launcher starts a server and AUI attaches to a channel"
+                              (exercise-live--until workbench
+                                                    (lambda () (workbench-attached-p workbench))
+                                                    :seconds 90))
              (main--settle workbench 1)
              (exercise-expect "the model of the channel is the model given on the command line"
                               (search "mock-1" (or (workbench-model workbench) "")))
@@ -531,31 +793,38 @@ not be changed by the exercise."
              (exercise-expect "pressing Tab queues a follow-up message"
                               (find "Now use a shell tool to look around" (workbench-pending workbench)
                                     :key #'second :test #'equal))
-             (exercise-expect "the waiting messages are read from the queue of the channel"
-                              (exercise-live--until
-                               workbench
-                               (lambda ()
-                                 (workbench-poll-waiting workbench :now-p t)
-                                 (find "Now use a shell tool to look around" (workbench--waiting workbench)
-                                       :key #'first :test #'equal))
-                               :seconds 20))
+             (exercise-expect "the follow-up is queued on the server"
+                              (exercise-live--until workbench
+                                                    (lambda ()
+                                                      (plusp (getf (workbench--pending-counts workbench) :queued 0)))
+                                                    :seconds 20))
              ;; The follow-up message leads to a command. The command needs an approval.
              (exercise-expect "an approval is requested before the command runs"
                               (and (exercise-live--until workbench
                                                          (lambda ()
-                                                           (workbench-approval workbench))
+                                                            (and (workbench-attached-p workbench)
+                                                                 (workbench-approval workbench)))
                                                          :seconds 120)
                                    (progn
                                      (exercise--draw workbench)
-                                     (exercise--region workbench '(:approval "once")))))
+                                     (exercise--region workbench '(:approval nil "once")))))
              (exercise-live--picture workbench "live-approval")
-             (exercise--click workbench '(:approval "once"))
-             (exercise-expect "after an approval for one run, the command runs and the turn ends"
-                              (exercise-live--until workbench
-                                                    (lambda ()
-                                                      (exercise-live--idle-p workbench))
-                                                    :seconds 120))
+             (when (workbench-approval workbench)
+               (if (uiop:getenv "AUI_EXERCISE_LOCAL_APPROVAL")
+                   (exercise-expect "the original window answers the approval"
+                                    (exercise--click workbench '(:approval nil "once")))
+                   (exercise-live--peer-answer workbench "once")))
+             (exercise-live--until workbench
+                                   (lambda () (or (exercise-live--idle-p workbench)
+                                                  (eq (workbench-attachment workbench) ':closed)))
+                                   :seconds 25)
              (main--settle workbench 1)
+             (unless (workbench-attached-p workbench)
+               (workbench-retry workbench)
+               (exercise-expect "the window reattaches after the approval channel exits"
+                                (exercise-live--until workbench
+                                                      (lambda () (workbench-attached-p workbench))
+                                                      :seconds 25)))
              (exercise-expect "the provider cache miss arrives as a warning with the lost reads in its body"
                               (some (lambda (notice)
                                       (and (eq (notice-entry-tone notice) ':warning)
@@ -571,38 +840,46 @@ not be changed by the exercise."
                  (workbench-redraw workbench)
                  (exercise-live--picture workbench "live-tool")
                  (setf (entry-expanded-p tool) nil)))
+             (exercise-live--native-reconnect workbench)
+             (exercise-live--native-history workbench)
+             (exercise-live--launcher workbench root directory)
              ;; Stopping a turn in the middle.
-             (exercise-live--type workbench "Tell me again, slowly" #xff0d)
-             (exercise-live--until workbench
-                                   (lambda ()
-                                     (and (workbench-working-p workbench)
-                                          (search "What I found"
-                                                  (assistant-entry-text
-                                                   (first (last (exercise-live--entries workbench
-                                                                                        'assistant-entry))))))))
-             (window--editor-key workbench (make-key-event :code #xff1b))
-             (exercise-expect "pressing Escape stops the turn"
-                              (exercise-live--until workbench
-                                                    (lambda ()
-                                                      (not (workbench-working-p workbench)))
-                                                    :seconds 60))
-             (main--settle workbench 1)
-             (exercise-expect "a quiet notice is shown after a stopped turn"
-                              (let ((notice (first (last (exercise-live--entries workbench 'notice-entry)))))
-                                (and notice
-                                     (string= "stopped" (notice-entry-text notice))
-                                     (eq ':quiet (notice-entry-tone notice)))))
+             (let ((previous    (getf (workbench-status workbench) :turn-token))
+                   (cancelled-p nil))
+               (exercise-live--type workbench "Tell me again, slowly" #xff0d)
+               (exercise-expect
+                "a new turn is running before Escape"
+                (exercise-live--until workbench
+                                      (lambda ()
+                                        (let ((token (getf (workbench-status workbench) :turn-token)))
+                                          (and (workbench-attached-p workbench) (workbench-working-p workbench)
+                                               token (not (equal previous token)))))
+                                      :seconds 20))
+               (window--editor-key workbench (make-key-event :code #xff1b))
+               (exercise-expect
+                "after pressing Escape, the submission is cancelled and the channel is open"
+                (exercise-live--until workbench
+                                      (lambda () (and cancelled-p (exercise-live--idle-p workbench)))
+                                      :seconds 20
+                                      :observe (lambda (event)
+                                                 (when (typep event 'channel-event)
+                                                   (let ((fields (rest (channel-event-payload event))))
+                                                     (when (and (eq (getf fields :topic) ':work-finished)
+                                                                (eq (getf (getf fields :data) :outcome) ':cancelled))
+                                                       (setf cancelled-p t))))))))
              ;; Steering a running turn.
-             (exercise-live--type workbench "Tell me once more, slowly" #xff0d)
+             (exercise-live--type workbench "Tell me once more, slowly, @bridge-builder" #xff0d)
              (exercise-live--until workbench
                                    (lambda ()
                                      (workbench-working-p workbench)))
              (main--settle workbench 1)
              (exercise-live--type workbench "Also say which fonts" #xff0d)
-             (main--settle workbench 0.5)
              (exercise-expect "pressing Enter while the agent works sends the message as steering"
-                              (third (find "Also say which fonts" (workbench-pending workbench)
-                                           :key #'second :test #'equal)))
+                              (exercise-live--until workbench
+                                                    (lambda ()
+                                                      (third (find "Also say which fonts" (workbench-pending workbench)
+                                                                   :key #'second :test #'equal)))
+                                                    :seconds 5))
              (exercise-expect "the agent takes up the steering message"
                               (and (exercise-live--until workbench
                                                          (lambda ()
@@ -610,16 +887,16 @@ not be changed by the exercise."
                                                          :seconds 180)
                                    (find "Also say which fonts" (exercise-live--entries workbench 'user-entry)
                                          :key #'user-entry-text :test #'equal)))
-             ;; A command.
-             (exercise-live--type workbench "(status)" #xff0d)
-             (exercise-expect "the output of a command is printed in the conversation under the name of the command"
-                              (exercise-live--until
-                               workbench
-                               (lambda ()
-                                 (some (lambda (entry)
-                                         (and (search "mock-1" (output-entry-text entry))
-                                              (equal "(status)" (output-entry-invocation entry))))
-                                       (exercise-live--entries workbench 'output-entry)))))
+             (exercise-expect "the mention in the prompt resolves to the agent in this channel"
+                              (let* ((message (find "Tell me once more, slowly, @bridge-builder"
+                                                    (exercise-live--entries workbench 'user-entry)
+                                                    :key #'user-entry-text :test #'equal))
+                                     (binding (and message (first (entry-mentions message)))))
+                                (and (equal (getf binding :label) "@bridge-builder")
+                                     (equal (workbench-channel workbench)
+                                            (world-participant-channel (workbench-world workbench)
+                                                                       (getf binding :participant-id))))))
+             (exercise-live--native-status workbench)
              (exercise-expect "the channel has the title given by the model"
                               (exercise-live--until workbench
                                                     (lambda ()
@@ -636,55 +913,13 @@ not be changed by the exercise."
                                                     :test #'equal)
                                               :name)))))
              ;; The chips under the composer are used to change the settings of the channel.
-             (workbench-set-setting workbench "reasoning-effort" "low")
+             (workbench-invoke workbench "effort" "low")
              (exercise-expect "the effort of the channel can be changed"
                               (exercise-live--until workbench
                                                     (lambda ()
                                                       (equal "low" (workbench-effort workbench)))
                                                     :seconds 30))
-             ;; Full access is used because it is available on all platforms.
-             (workbench-set-mode workbench ':full-access)
-             (exercise-expect "the permission mode of the channel can be changed"
-                              (exercise-live--until workbench
-                                                    (lambda ()
-                                                      (eq ':full-access (workbench-permission-mode workbench)))
-                                                    :seconds 30))
-             (exercise-expect "the mode menu produces a warning receipt with the server's explanation"
-                              (exercise-live--until
-                               workbench
-                               (lambda ()
-                                 (some (lambda (entry)
-                                         (and (eq (notice-entry-tone entry) ':warning)
-                                              (search "full user privileges" (or (notice-entry-body entry) ""))))
-                                       (exercise-live--entries workbench 'notice-entry)))
-                               :seconds 10))
-             (let ((start (transcript-length (workbench-transcript workbench))))
-               (workbench-submit workbench "(permissions :ask)")
-               (exercise-expect "a typed permission change produces a success receipt"
-                                (exercise-live--until
-                                 workbench
-                                 (lambda ()
-                                   (let ((entry (transcript-last (workbench-transcript workbench))))
-                                     (and (typep entry 'notice-entry)
-                                          (eq (notice-entry-tone entry) ':success)
-                                          (search "exact command was saved" (or (notice-entry-body entry) "")))))
-                                 :seconds 10))
-               (main--settle workbench 0.5)
-               (exercise-expect "the typed receipt leaves no command echo or Lisp NIL output"
-                                (= (1+ start) (transcript-length (workbench-transcript workbench)))))
-             (exercise-live--picture workbench "live-permission-receipts")
-             ;; Settings with keyword values on the server are set by the spelling of the value.
-             (workbench-set-setting workbench "permission-mode" "auto")
-             (exercise-expect "a setting with keyword values can be changed"
-                              (exercise-live--until
-                               workbench
-                               (lambda ()
-                                 (let ((row (find "permission-mode" (workbench-settings workbench)
-                                                  :key  (lambda (row)
-                                                          (portable-get row "name"))
-                                                  :test #'equal)))
-                                   (and row (equal "auto" (portable-get row "value")))))
-                               :seconds 30))
+             (exercise-live--native-mode workbench)
              ;; The folder of the channel can be changed by the person.
              (let ((folder (namestring (uiop:ensure-directory-pathname (format nil "~A/work/elsewhere" root)))))
                (ensure-directories-exist folder)
@@ -808,9 +1043,9 @@ not be changed by the exercise."
                                                    (= 1 (count text (exercise-live--entries picker 'user-entry)
                                                                :key #'user-entry-text :test #'equal))))))
                           (exercise-live--picture picker "live-picker-first-message")
-                          (exercise-live--rename picker channel)))
-                   (workbench-close picker))
-                 (world-stop-server world))
+                          (exercise-live--rename picker channel))
+                        (world-stop-server world))
+                    (workbench-close picker)))
                (exercise--draw workbench)
                (exercise-live--picture workbench "live-disconnected")
                (exercise-expect "the disconnect report can be copied before retrying"
@@ -826,8 +1061,7 @@ not be changed by the exercise."
                (exercise-live--picture workbench "live-restart"))
              ;; Open another channel through the server, without changing this window's session.
              (let* ((world (workbench-world workbench))
-                    (peer  (autolith::world-client-open (world-configuration world) :directory directory
-                                                        :new-p t :attach-expected-p nil)))
+                    (peer  (autolith::world-client-open (world-connect world) :directory directory :new-p t)))
                 (exercise-expect "the sidebar catalogue includes a channel opened elsewhere after reconnect"
                                  (exercise-live--until workbench
                                                        (lambda ()
@@ -835,39 +1069,7 @@ not be changed by the exercise."
                                                               (find peer (world-channel-rows world) :test #'equal
                                                                     :key                                  (lambda (row) (getf row :id)))))
                                                        :seconds 60)))
-             ;; Deleting the channel closes it and removes it from the world.
-             (let ((channel (workbench-channel workbench)))
-               (workbench-delete-channel workbench channel)
-               (exercise-expect "a channel can be deleted"
-                                (exercise-live--until
-                                 workbench
-                                 (lambda ()
-                                   (and (null (workbench-channel workbench))
-                                        (null (workbench-notice workbench))
-                                        (not (find channel (world-entries (workbench-world workbench))
-                                                   :key  (lambda (entry)
-                                                           (getf entry :id))
-                                                   :test #'equal))))
-                                 :seconds 60)))
-             (workbench-open workbench :directory directory :new-p t)
-             (exercise-expect "a new channel is selected before its first turn"
-                              (exercise-live--until workbench (lambda () (exercise-live--current-p workbench))
-                                                    :seconds 90))
-             (let ((channel (workbench-channel workbench)))
-               (exercise-live--kill-server workbench root)
-               (exercise-expect "the unsaved channel closes when the server dies"
-                                (exercise-live--until workbench (lambda () (eq (workbench-attachment workbench) ':closed))
-                                                      :seconds 90))
-               (exercise--draw workbench)
-               (exercise-expect "Try again opens a fresh channel in the same folder with a selected row"
-                                (and (exercise--click workbench ':retry)
-                                     (exercise-live--until workbench
-                                                           (lambda ()
-                                                             (and (exercise-live--current-p workbench)
-                                                                  (not (equal channel (workbench-channel workbench)))
-                                                                  (equal directory (workbench-directory workbench))))
-                                                           :seconds 120)))
-               (exercise-live--picture workbench "live-restart-unsaved"))
+             (exercise-live--native-delete workbench)
              ;; The world server was started only for this exercise. It is stopped from the window.
              (workbench-stop-server workbench)
              (exercise-expect "the world server is stopped from the window"

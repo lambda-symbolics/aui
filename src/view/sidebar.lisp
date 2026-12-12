@@ -62,35 +62,6 @@ Channels in open and closed groups are searched."
     (values (or name (channel-display-name (getf entry :id)))
             title)))
 
-(-> sidebar--entry-label (workbench string) string)
-(defun sidebar--entry-label (workbench identifier)
-  "Return the label of the channel IDENTIFIER in the list.
-
-The label is the title, or the name of the agent, or the readable identifier."
-  (let ((entry (find identifier (sidebar-entries workbench)
-                     :key  (lambda (entry)
-                             (getf entry :id))
-                     :test #'equal)))
-    (or (portable-string (getf entry :title))
-        (portable-string (getf entry :name))
-        (channel-display-name identifier))))
-
-(-> sidebar-confirm-delete (workbench string) null)
-(defun sidebar-confirm-delete (workbench identifier)
-  "Ask the person whether to delete the channel IDENTIFIER, and delete it if the answer is yes."
-  (workbench-pick workbench
-                  ;; The first choice is taken on Enter, so the safe choice comes first.
-                  (list (make-choice :label "Keep"
-                                     :value ':keep)
-                        (make-choice :label  "Delete"
-                                     :detail "The channel, the channels nested in it and their histories"
-                                     :value  ':delete))
-                  (lambda (answer)
-                    (when (eq answer ':delete)
-                      (workbench-delete-channel workbench identifier)))
-                  :title (format nil "Delete ~A?" (sidebar--entry-label workbench identifier)))
-  nil)
-
 (-> sidebar--close-drawer (workbench) null)
 (defun sidebar--close-drawer (workbench)
   "Close the channel list if it fills the whole window."
@@ -120,13 +91,13 @@ The label is the title, or the name of the agent, or the readable identifier."
 
 (-> sidebar--rename (workbench list) null)
 (defun sidebar--rename (workbench entry)
-  "Ask for a new name for the agent of the channel ENTRY and submit the rename there."
+  "Ask for a new name for the agent of the channel ENTRY."
   (let ((identifier (getf entry :id)))
     (workbench-ask workbench "Rename the agent"
                    (lambda (name)
                      (let ((name (string-trim '(#\Space #\Tab) name)))
                        (when (plusp (length name))
-                         (workbench-tell workbench identifier (format nil "(rename ~S)" name)))))
+                         (workbench-rename-channel-agent workbench identifier name))))
                    :note    "The name of the agent in @mentions."
                    :initial (or (getf entry :name) "")))
   nil)
@@ -154,8 +125,8 @@ The label is the title, or the name of the agent, or the readable identifier."
            (make-choice)
            (make-choice :label "Stop serving"
                         :value (lambda () (workbench-close-channel workbench identifier)))
-           (make-choice :label "Delete…"
-                        :value (lambda () (sidebar-confirm-delete workbench identifier))))
+           (make-choice :label  "Delete…"
+                         :value (lambda () (workbench-delete-channel workbench identifier))))
      :x (stage-pointer-x stage)
      :y (stage-pointer-y stage)))
   nil)
@@ -338,9 +309,9 @@ in it if WAITING-FOR-JOBS-P is true. A channel that is absent from the server ha
                   :width     delete-w
                   :height    34
                   :style     (text-style ':label-bold :color *red*)
-                  :enabled-p (and channel (not (sidebar--home-p workbench channel)))
+                  :enabled-p (and (workbench-attached-p workbench) channel (not (sidebar--home-p workbench channel)))
                   :action    (lambda ()
-                               (sidebar-confirm-delete workbench channel))
+                               (workbench-delete-channel workbench channel))
                   :tooltip   "Delete the shown channel, the channels nested in it and their histories"))
   nil)
 

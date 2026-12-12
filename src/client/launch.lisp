@@ -30,6 +30,12 @@ If it is NIL, the channel is chosen by directory.")
     :reader        launch-demo-p
     :type          boolean
     :documentation "True if the scripted demonstration is shown instead of attaching to a server.")
+   (client-p
+    :initarg       :client-p
+    :initform      nil
+    :reader        launch-client-p
+    :type          boolean
+    :documentation "True when the Autolith launcher supplies the endpoint on standard input.")
    (shot
     :initarg       :shot
     :initform      nil
@@ -85,6 +91,11 @@ It is NIL if no text was given or after the text was sent."))
                         :key         ':demo
                         :persistent  t
                         :description "show a scripted conversation without contacting a server")
+   (clingon:make-option ':flag
+                        :long-name   "client"
+                        :key         ':client
+                        :persistent  t
+                        :description "read the framed endpoint from autolith client on standard input")
    (clingon:make-option ':string
                         :long-name   "shot"
                         :key         ':shot
@@ -162,7 +173,7 @@ Return NIL if TEXT does not contain a valid size."
              (cons width height))))))
 
 (defparameter *launch-window-option-keys*
-  '(:directory :demo :shot :shot-after :size :view :draft :prompt)
+  '(:directory :demo :client :shot :shot-after :size :view :draft :prompt)
   "The keys of the window options.")
 
 (-> launch--windowless-p (clingon:command) boolean)
@@ -250,8 +261,8 @@ The options are read in the same way as in the session start of Autolith."
                                 :immutable-p     immutable-p
                                 :launch          (autolith::main--launch-options
                                                   command :permission-mode permission-mode))
-     :channel    (and open-id (not demo-p)
-                      (autolith::main-resolve-conversation configuration open-id))
+     :channel    (and (not demo-p) open-id)
+     :client-p   (and (clingon:getopt* command ':client) t)
      :pick-p     (and open-p (null open-id))
      :demo-p     demo-p
      :shot       (clingon:getopt* command ':shot)

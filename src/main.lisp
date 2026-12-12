@@ -98,7 +98,6 @@
                              (with-stage-guard ("Polling the channel")
                                (let ((stage (workbench-stage workbench)))
                                  (workbench-poll-jobs workbench)
-                                 (workbench-poll-waiting workbench)
                                  (when (stage-animating-p stage)
                                    (incf (stage-phase stage))
                                    (stage-redraw stage)))))
@@ -153,6 +152,8 @@
     (handler-case
         (let ((launch (launch-parse arguments)))
           (when launch
+            (when (launch-client-p launch)
+              (setf (world--endpoint (launch-world launch)) (endpoint-inherited)))
             (run-interface launch)))
       ((or autolith::autolith-error client-error theme-error) (condition)
         (format *error-output* "~&aui: ~A~%" condition)

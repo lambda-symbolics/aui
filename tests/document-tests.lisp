@@ -8,6 +8,18 @@
 
 (fiveam:in-suite document)
 
+(fiveam:test follow-only-complete-mentions-in-prose
+  (let* ((target                 nil)
+         (*prose-mention-opener* (lambda (id) (setf target id)))
+         (blocks                 (prose-blocks "**@sam**, x@sam @samuel `@sam` [@sam](https://example.org)"
+                                               :mentions '((:label "@sam" :participant-id "p17"))))
+         (spans                  (paragraph-spans (text-block-paragraph (first blocks))))
+         (links                  (remove nil (mapcar #'span-link spans))))
+    (fiveam:is (= 2 (length links)))
+    (fiveam:is (equal "https://example.org" (second links)))
+    (funcall (first links))
+    (fiveam:is (equal "p17" target))))
+
 (defclass test-block (flow-block)
   ()
   (:documentation "A block without text.
@@ -151,7 +163,7 @@ The estimated height of an entry is equal to the real height."
                                                                      (:stream :stderr :head "before" :tail "after"
                                                                       :omitted-bytes 10))))
     (let ((blocks (box-block-children (entries--tool-detail entry))))
-      (fiveam:is (equal (list "make test" "stdout" "start" "stderr" (format nil "before~%…~%after"))
+      (fiveam:is (equal (list "make test" "stdout" "start" "stderr" (format nil "before~%… 10 bytes omitted …~%after"))
                         (mapcar (lambda (leaf) (paragraph-text (first leaf))) (mapcan #'block-leaves blocks)))))
     (setf (tool-entry-details entry) (list :shell-invocation-diagnostic-p t)
           (tool-entry-output entry) "Could not start the shell.")

@@ -23,6 +23,12 @@
     :type          (or null string)
     :documentation "The identifier of the entry in the transcript.
 If it is NIL, an identifier is assigned on insertion.")
+   (mentions
+    :initarg       :mentions
+    :initform      nil
+    :reader        entry-mentions
+    :type          list
+    :documentation "The labels and participant IDs of mentions in the message.")
    (time
     :initarg       :time
     :initform      nil

@@ -103,7 +103,7 @@ The text is Markdown, and the line breaks in it are kept."
                (make-instance 'image-block :pathname pathname :margin-bottom 8))
              (user-entry-images entry))
      (when (plusp (length text))
-       (let ((blocks (prose-blocks text :breaks-p t)))
+       (let ((blocks (prose-blocks text :breaks-p t :mentions (entry-mentions entry))))
          (when blocks
            (setf (block-margin-top (first blocks))           0
                  (block-margin-bottom (first (last blocks))) 0))
@@ -179,7 +179,7 @@ after the settled part is typeset again."
                     (entries--streaming-blocks entry)
                     (progn
                       (remhash entry *answers-under-way*)
-                      (prose-blocks (assistant-entry-text entry))))))
+                      (prose-blocks (assistant-entry-text entry) :mentions (entry-mentions entry))))))
     (when blocks
       (setf (block-margin-top (first blocks)) (max 8 (block-margin-top (first blocks)))))
     blocks))
@@ -380,7 +380,7 @@ Removed lines are red and added lines are green."
                                                  (or (portable-string head) (portable-string tail)))
                                         (list (cons stream (concatenate 'string head
                                                                         (when (and (integerp omitted) (plusp omitted))
-                                                                          (format nil "~%…~%"))
+                                                                          (format nil "~%… ~D byte~:P omitted …~%" omitted))
                                                                         tail)))))))))
     (loop for (stream . text) in streams
           collect (entries--output-block (entries--preview text :lines *output-open-lines*)

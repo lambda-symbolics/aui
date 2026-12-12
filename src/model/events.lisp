@@ -66,7 +66,7 @@ it is a report string or NIL."))
    (outcome
     :initarg       :outcome
     :reader        result-event-outcome
-    :type          (member :ok :condition :busy :unsupported :cancelled)
+    :type          (member :ok :unknown :condition :busy :unsupported :cancelled)
     :documentation "The outcome of the request.")
    (value
     :initarg       :value

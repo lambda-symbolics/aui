@@ -16,9 +16,7 @@ if [[ -n "$autolith_sbcl" ]]; then
   export AUTOLITH_SBCL=$autolith_sbcl
 fi
 
-# The path is short, because the socket of the world server is placed beneath
-# it. The path is physical, because the directories given to Autolith are
-# resolved.
+# Use the physical path for the workspace and every test directory.
 world=$(mktemp -d /tmp/aui-live.XXXXXX)
 world=$(CDPATH= cd -P "$world" && pwd)
 status=0
@@ -40,8 +38,9 @@ trap cleanup EXIT
 
 export AUI_EXERCISE_WORLD=$world
 export XDG_DATA_HOME=$world/data XDG_STATE_HOME=$world/state XDG_CONFIG_HOME=$world/config
+export XDG_CACHE_HOME=${AUI_EXERCISE_CACHE:-$world/cache}
 export CODEX_HOME=$world/no-codex GROK_HOME=$world/no-grok
-mkdir -p "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CONFIG_HOME" "$CODEX_HOME" "$GROK_HOME"
+mkdir -p "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$CODEX_HOME" "$GROK_HOME"
 
 "$root/script/lisp" \
   --eval '(handler-bind ((warning (function muffle-warning))) (asdf:load-system :aui))' \

@@ -3,115 +3,45 @@
 ;;;; -- History Tests --
 
 (fiveam:def-suite history
-  :description "Tests for reading the end of a long conversation log without reading the rest."
+  :description "Tests for merging native history pages and live transcript updates."
   :in          aui)
 
 (fiveam:in-suite history)
 
-(-> test-write-log (pathname integer &key (:first integer) (:batch integer)) null)
-(defun test-write-log (pathname count &key (first 1) (batch 1))
-  "Write a conversation log of COUNT records to PATHNAME in the format written by Autolith.
-The records are numbered from FIRST.
+(fiveam:test overlapping-pages-and-live-records-share-one-order
+  (let* ((live  '((:id "c" :order (3 0)) (:id "d" :order (3 1))))
+         (page  '((:id "a" :order (1 0)) (:id "c" :order (3 0)) (:id "b" :order (2 0))))
+         (rows  (native-transcript--merge live page))
+         (final (native-transcript-update rows '(:op :replace :remove-ids ("c" "d")
+                                                 :records ((:id "e" :order (3 0)))))))
+    (flet ((ids (records)
+             (mapcar (lambda (record) (getf record :id)) records)))
+      (fiveam:is (equal '("a" "b" "e") (ids final)))
+      (fiveam:is (equal '("a" "b" "c" "d") (ids rows))))))
 
-The text of every record has line breaks. Part of the text looks like the
-start of a record. If BATCH is above one, BATCH records are written in each
-form, as in a transaction."
-  (with-open-file (stream pathname :direction ':output :if-exists ':supersede :external-format ':utf-8)
-    (with-standard-io-syntax
-      (let ((*print-readably* nil)
-            (records          (loop for sequence from first below (+ first count)
-                                    collect (list :message :seq sequence :time 4000000000 :role :user
-                                                           :content (format nil "message ~D~%(:message :seq 7 :role :user)~%~A"
-                                                                            sequence
-                                                                            (make-string 300 :initial-element #\x))))))
-        (format stream "~S~%" (list :conversation :version 1 :id "test" :created-at 4000000000
-                                                  :directory "/tmp/" :model "m" :reasoning-effort "low"))
-        (loop while records
-              do (let ((form (loop repeat batch
-                                   while records
-                                   collect (pop records))))
-                   (format stream "~S~%" (if (= batch 1)
-                                             (first form)
-                                             (list :sexp-store-batch :version 1 :records form))))))))
-  nil)
+(fiveam:test streaming-offsets-count-characters-including-discarded-text
+  (let* ((rows '((:id "a" :data (:text "αβ" :start 4 :end 6))))
+         (next (native-transcript-update rows '(:op :append :id "a" :offset 6 :text "γδ" :retain-from 5)))
+         (data (getf (first next) :data)))
+    (fiveam:is (equal "βγδ" (getf data :text)))
+    (fiveam:is (= 5 (getf data :start)))
+    (fiveam:is (= 8 (getf data :end)))
+    (fiveam:signals native-transcript-gap
+      (native-transcript-update next '(:op :append :id "a" :offset 6 :text "δ")))
+    (fiveam:signals native-transcript-gap
+      (native-transcript-update next '(:op :append :id "b" :offset 0 :text "δ")))))
 
-(-> test-read-pages (list) list)
-(defun test-read-pages (segments)
-  "Return every page of the log SEGMENTS as a list of sequence numbers.
-SEGMENTS has the newest segment first. The newest page is first in the result."
-  (let ((cursor nil)
-        (pages  nil))
-    (loop
-      (multiple-value-bind (records more-p next) (history--page segments :cursor cursor)
-        (push (mapcar #'record-sequence records) pages)
-        (unless more-p
-          (return (nreverse pages)))
-        (setf cursor next)))))
-
-(fiveam:test a-window-at-the-end-holds-the-newest-records
-  (uiop:with-temporary-file (:pathname pathname :type "sexp")
-    (test-write-log pathname 200)
-    (multiple-value-bind (records start) (history--window pathname (history--file-length pathname) 4000)
-      (fiveam:is (plusp start))
-      (fiveam:is (plusp (length records)))
-      (fiveam:is (< (length records) 200))
-      (fiveam:is (= 200 (record-sequence (first (last records)))))
-      ;; The sequence numbers are contiguous. No record was skipped,
-      ;; and no record was read from inside a string.
-      (fiveam:is (equal (loop for sequence from (record-sequence (first records)) to 200 collect sequence)
-                        (mapcar #'record-sequence records))))))
-
-(fiveam:test a-window-before-a-page-stops-at-it
-  (uiop:with-temporary-file (:pathname pathname :type "sexp")
-    (test-write-log pathname 200)
-    (multiple-value-bind (newest start) (history--window pathname (history--file-length pathname) 4000)
-      (let ((floor (record-sequence (first newest))))
-        (multiple-value-bind (earlier earlier-start) (history--window pathname start 4000)
-          (fiveam:is (< earlier-start start))
-          (fiveam:is (plusp (length earlier)))
-          (fiveam:is (= (1- floor) (record-sequence (first (last earlier))))))))))
-
-(fiveam:test a-window-wider-than-the-log-reads-it-all
-  (uiop:with-temporary-file (:pathname pathname :type "sexp")
-    (test-write-log pathname 12)
-    (multiple-value-bind (records start) (history--window pathname (history--file-length pathname) 1000000)
-      (fiveam:is (zerop start))
-      (fiveam:is (= 12 (length records))))))
-
-(fiveam:test pages-of-a-short-log-hold-every-record-once
-  (uiop:with-temporary-file (:pathname pathname :type "sexp")
-    (test-write-log pathname 1000)
-    (let ((pages (test-read-pages (list pathname))))
-      (fiveam:is (= *history-page-records* (length (first pages))))
-      (fiveam:is (= 1000 (first (last (first pages)))))
-      (fiveam:is (equal (loop for sequence from 1 to 1000 collect sequence)
-                        (loop for page in (reverse pages) append page))))))
-
-(fiveam:test pages-cross-from-one-part-of-a-log-to-the-part-before
-  (uiop:with-temporary-file (:pathname older :type "sexp")
-    (uiop:with-temporary-file (:pathname newer :type "sexp")
-      (test-write-log older 700)
-      (test-write-log newer 30 :first 701)
-      (let ((pages (test-read-pages (list newer older))))
-        (fiveam:is (every (lambda (page) (<= (length page) *history-page-records*)) pages))
-        (fiveam:is (equal (loop for sequence from 1 to 730 collect sequence)
-                          (loop for page in (reverse pages) append page)))))))
-
-(fiveam:test a-page-never-divides-records-written-together
-  (uiop:with-temporary-file (:pathname pathname :type "sexp")
-    (test-write-log pathname 1000 :batch 7)
-    (let ((pages (test-read-pages (list pathname))))
-      (fiveam:is (zerop (mod (1- (first (first pages))) 7)))
-      (fiveam:is (equal (loop for sequence from 1 to 1000 collect sequence)
-                        (loop for page in (reverse pages) append page))))))
-
-(fiveam:test windows-too-narrow-for-a-page-still-read-every-part-of-a-log
-  (uiop:with-temporary-file (:pathname older :type "sexp")
-    (uiop:with-temporary-file (:pathname newer :type "sexp")
-      (test-write-log older 100)
-      (test-write-log newer 100 :first 101)
-      (let ((*history-tail-octets*    2000)
-            (*history-maximum-octets* 4000)
-            (*history-scan-octets*    2000))
-        (fiveam:is (equal (loop for sequence from 1 to 200 collect sequence)
-                          (loop for page in (reverse (test-read-pages (list newer older))) append page)))))))
+(fiveam:test paging-in-a-call-joins-its-nested-arguments-to-the-result
+  (let* ((result '(:id "r" :order (3 0) :kind :tool-result
+                   :data (:call-id ("scope" "c") :name "procedure.run" :status :error :text "failed")))
+         (call   '(:id "t" :order (2 0) :kind :tool-call
+                   :data (:call-id ("scope" "c") :name "procedure.run"
+                          :arguments (:object ("id" "build") ("arguments" (:object ("targets" (:array "app" "lib"))))))))
+         (rows   (native-transcript--merge (list result) (list call)))
+         (items  (native-transcript-entries rows))
+         (entry  (first items)))
+    (fiveam:is (= 1 (length items)))
+    (fiveam:is (equal "build" (tool-entry-procedure-name entry)))
+    (fiveam:is (equal '(("targets" "app" "lib")) (tool-entry-arguments entry)))
+    (fiveam:is (eq ':failed (tool-entry-status entry)))
+    (fiveam:is (equal "failed" (tool-entry-output entry)))))

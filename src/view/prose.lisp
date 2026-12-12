@@ -44,10 +44,43 @@
           style)
         nil)))
 
+(defvar *prose-mention-opener* nil
+  "The function to call with a participant ID when the reader follows a mention.")
+
+(defvar *prose-mentions* nil
+  "The mentions in the message being typeset, including its tables.")
+
+(-> prose--mentions (list) list)
+(defun prose--mentions (inline)
+  "Split INLINE at the complete labels of participants in prose."
+  (destructuring-bind (text . properties) inline
+    (let ((opener *prose-mention-opener*)
+          (start  0)
+          (parts  nil))
+      (when (and opener *prose-mentions* (not (getf properties :link)) (not (getf properties :code)))
+        (loop for at = (position #\@ text) then (position #\@ text :start end)
+              while at
+              for end = (autolith::world-mention-end text at)
+              when (autolith::world-mention-boundary-p text at)
+                do (let* ((label      (subseq text at end))
+                          (binding    (find label *prose-mentions* :test #'equal :key (lambda (item) (getf item :label))))
+                          (identifier (getf binding :participant-id)))
+                     (when identifier
+                       (when (< start at)
+                         (push (cons (subseq text start at) properties) parts))
+                       (push (list* label :link (lambda () (funcall opener identifier)) properties) parts)
+                       (setf start end)))))
+      (if parts
+          (progn
+            (when (< start (length text))
+              (push (cons (subseq text start) properties) parts))
+            (nreverse parts))
+          (list inline)))))
+
 (-> prose-spans (list text-style) list)
 (defun prose-spans (inlines base)
   "Return the spans of the inline nodes INLINES for text set in BASE."
-  (loop for (text . properties) in inlines
+  (loop for (text . properties) in (if *prose-mentions* (mapcan #'prose--mentions inlines) inlines)
         collect (make-span text (prose--inline-style base properties) :link (getf properties :link))))
 
 (-> prose--table (list list) table-block)
@@ -68,12 +101,13 @@ lists of cells, and a cell is a list of inline nodes."
                    :margin-top    *prose-paragraph-gap*
                    :margin-bottom *prose-paragraph-gap*)))
 
-(-> prose-blocks (string &key (:style text-style) (:breaks-p boolean)) list)
-(defun prose-blocks (text &key (style (text-style ':body)) breaks-p)
+(-> prose-blocks (string &key (:style text-style) (:breaks-p boolean) (:mentions list)) list)
+(defun prose-blocks (text &key (style (text-style ':body)) breaks-p mentions)
   "Return the blocks of the Markdown TEXT, with the running text set in STYLE.
 
 If BREAKS-P is true, the line breaks inside a paragraph are kept."
-  (let ((blocks nil))
+  (let ((*prose-mentions* mentions)
+        (blocks           nil))
     (dolist (node (markdown-blocks text :breaks-p breaks-p))
       (push
        (ecase (first node)

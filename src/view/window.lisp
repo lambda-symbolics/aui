@@ -374,7 +374,7 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
          (digit    (and (characterp key) (digit-char-p key)))
          (option   (and approval digit (plusp digit) (nth (1- digit) (getf approval :options)))))
     (when option
-      (workbench-answer workbench (getf option :value))
+      (workbench-answer workbench option)
       t)))
 
 (-> window--editor-key (workbench key-event) boolean)
@@ -404,7 +404,7 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
        t)
       ((eq key ':tab)
        (when (workbench-working-p workbench)
-         (composer-send workbench :steer-p nil))
+         (composer-send workbench :steer-p nil :queue-p t))
        t)
       ((eq key ':escape)
        (cond
@@ -627,6 +627,11 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
           (workbench-stage workbench)  stage
           *link-handler*               (lambda (link)
                                          (workbench-open-link workbench link))
+          *prose-mention-opener*       (lambda (identifier)
+                                         (let ((world (workbench-world workbench)))
+                                           (workbench-run-aside workbench ':mention
+                                                                (lambda ()
+                                                                  (world-participant-channel world identifier)))))
           *entry-channel-opener*       (lambda (identifier)
                                          (workbench-open workbench :channel identifier)))
     ;; Fix the size given on the command line, so that a tiling compositor

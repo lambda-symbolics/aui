@@ -2,21 +2,15 @@
 
 ;;;; -- Channel Session --
 
-;;; One attachment of this client to one channel, as a structured client of
-;;; the world server. It uses the same CHANNEL-SUBSCRIPTION as the ACP
-;;; sessions and the piped scripts of Autolith. When a session starts, the
-;;; channel is opened, and the newest page of history is read. After that, the
-;;; events of the channel are forwarded to the interface queue. All calls here
-;;; return immediately. Work that waits on the server runs on threads of the
-;;; session, and the outcome is posted as an event.
+;;; One writable channel subscription on the world connection. Requests run on
+;;; workers. Only the interface thread applies the events they post.
 
 (defclass session-subscription (autolith::channel-subscription)
   ((session
     :initarg       :session
     :reader        session-subscription-session
     :documentation "The session of this subscription."))
-  (:default-initargs :name "aui")
-  (:documentation "The structured client attachment of AUI to a channel."))
+  (:documentation "The native client attachment of AUI to a channel."))
 
 (defclass session ()
   ((world
@@ -69,15 +63,37 @@ It is read and written under the lock.")
     :type          boolean
     :documentation "True if the session was closed or if the channel was lost.
 It is read and written under the lock.")
-   (history-floor
+   (transcript-lock
+    :initform      (bordeaux-threads:make-lock "AUI native transcript")
+    :reader        session--transcript-lock
+    :documentation "The lock used to apply history pages and subscription updates one at a time.")
+   (records
     :initform      nil
-    :accessor      session--history-floor
-    :type          (or null integer)
-    :documentation "The lowest sequence number of the records delivered as history, or NIL before the first page.")
+    :accessor      session--records
+    :type          list
+    :documentation "The immutable wire records delivered to the interface.")
+   (cut
+    :initform      nil
+    :accessor      session--cut
+    :documentation "The last applied native epoch and event cursor.")
+   (identity
+    :initform      nil
+    :accessor      session--identity
+    :documentation "The server, channel and incarnation of the retained cut.")
    (history-cursor
     :initform      nil
     :accessor      session--history-cursor
-    :documentation "The end of the page of history before the earliest delivered page, or NIL before the first page."))
+    :documentation "The exclusive cursor for the next earlier page, or NIL if there is none.")
+   (history-reset
+    :initform      0
+    :accessor      session--history-reset
+    :type          integer
+    :documentation "The number of times the transcript was replaced by a snapshot.")
+   (refreshing-p
+    :initform      nil
+    :accessor      session--refreshing-p
+    :type          boolean
+    :documentation "True while withdrawing a transcript route that missed a range."))
   (:documentation "The attachment of this client to one channel."))
 
 (-> session-identifier (session) (or null string))
@@ -111,152 +127,197 @@ It is read and written under the lock.")
                         initargs)))
 
 (defmethod autolith::channel-subscription-present-event ((subscription session-subscription) event)
-  "Forward EVENT of the channel to the interface queue in the order of arrival."
-  (session--post (session-subscription-session subscription) 'channel-event :payload event))
+  "Apply native transcript deltas before forwarding events to the interface."
+  (let* ((session (session-subscription-session subscription))
+         (fields  (rest event)))
+    (bordeaux-threads:with-lock-held ((session--transcript-lock session))
+      (case (getf fields :topic)
+        (:transcript
+         (unless (session--refreshing-p session)
+           (handler-case
+               (progn
+                 (setf (session--records session)
+                       (native-transcript-update (session--records session) (getf fields :data)))
+                 (session--post-transcript session))
+             (native-transcript-gap ()
+               (setf (session--refreshing-p session) t)
+               (session--enqueue session
+                                 (lambda () (session--refresh-transcript session subscription)))))))
+        (otherwise
+         (session--post session 'channel-event :payload event)))
+      (unless (session--refreshing-p session)
+        (setf (session--cut session) (list (getf fields :epoch) (getf fields :cursor)))))))
 
-(defmethod autolith::channel-subscription-forget ((subscription session-subscription) &key wire-p)
-  "Post a closed attachment event if the channel was lost while the session was open."
+(defmethod autolith::channel-subscription-forget ((subscription session-subscription) &key wire-p reason)
+  "Report a lost attachment after the native route has closed."
   (declare (ignore wire-p))
-  (let ((session (session-subscription-session subscription)))
+  (let* ((session (session-subscription-session subscription))
+         (kind    (if (consp reason) (getf reason :reason) reason))
+         (message (and (consp reason) (getf (getf reason :data) :message))))
     (when (session--mark-closed session)
       (session--post session 'attachment-event
                      :state  ':closed
-                     :detail (autolith::channel-subscription-reconnect-failure subscription))))
+                     :detail (or message
+                                 (case kind
+                                   (:channel-exit
+                                    "the channel stopped")
+                                   (:slow-consumer
+                                    "the channel sent updates too quickly")
+                                   (otherwise
+                                    "the connection to the channel closed"))))))
   nil)
 
 (defmethod autolith::channel-subscription-prepare-attachment
-    ((subscription session-subscription) greeting &key replay-p)
-  "Post the attachment for GREETING and the newest page of history."
+    ((subscription session-subscription) cut &key replay-p)
+  "Apply the snapshot before later events, or publish the retained records before replay."
   (declare (ignore replay-p))
-  (session--deliver-attachment (session-subscription-session subscription) greeting)
+  (let ((session  (session-subscription-session subscription))
+        (snapshot (getf cut :snapshot)))
+    (bordeaux-threads:with-lock-held ((session--transcript-lock session))
+      (setf (session--cut session) (list (getf cut :epoch) (getf cut :cursor)))
+      (when snapshot
+        (incf (session--history-reset session))
+        (let ((history (getf snapshot :history)))
+          (setf (session--records session) (native-transcript--merge
+                                            (native-transcript--merge nil (getf history :records))
+                                            (getf snapshot :streams))
+                (session--history-cursor session) (and (getf history :more-p) (getf history :next-cursor))
+                (session--refreshing-p session) nil)))
+      (session--post-transcript session))
+    (when snapshot
+      (session--post session 'channel-event :payload (list ':event :topic ':state :data (getf snapshot :state)))))
+  nil)
+
+(defmethod autolith::channel-subscription-attachment-ready
+    ((subscription session-subscription) cut connection-id)
+  "Apply the current state and interactions at the ready cut."
+  (declare (ignore connection-id))
+  (let* ((session   (session-subscription-session subscription))
+         (resumed-p (eq (getf cut :status) ':resumed))
+         (current   (if resumed-p cut (getf (getf cut :snapshot) :state))))
+    ;; The in-memory tail can be empty when a saved channel has just opened.
+    (let ((history (getf (getf cut :snapshot) :history)))
+      (when (and (getf history :more-p) (< (length (getf history :records)) 16))
+        (session-load-earlier session)))
+    (when (and resumed-p (get-properties cut '(:state)))
+      (session--post session 'channel-event :payload (list ':event :topic ':state :data (getf cut :state))))
+    (session--post session 'channel-event :payload (list ':event :topic ':interactions :data (getf current :interactions))))
   nil)
 
 
-;;;; -- Opening --
+;;;; -- Opening and History --
 
-(-> session--deliver-history (session &key (:through (or null integer))) null)
-(defun session--deliver-history (session &key through)
-  "Read the page of history before the history already delivered by SESSION, and post the page."
-  (multiple-value-bind (records more-p cursor)
-      (history-read-page (world-configuration (session-world session))
-                         (session-identifier session)
-                         :cursor  (session--history-cursor session)
-                         :before  (session--history-floor session)
-                         :through through)
-    (let ((first (find-if #'record-sequence records)))
-      (when first
-        (setf (session--history-floor session) (record-sequence first))))
-    (setf (session--history-cursor session) cursor)
-    (session--post session 'history-event :records records :more-p more-p))
+(-> session--post-transcript (session) null)
+(defun session--post-transcript (session)
+  "Post the immutable native records and paging flag. Hold the transcript lock."
+  (session--post session 'channel-event
+                 :payload (list ':native-transcript :records (session--records session)
+                                                    :more-p  (not (null (session--history-cursor session)))))
   nil)
 
-(-> session--deliver-attachment (session list) null)
-(defun session--deliver-attachment (session greeting)
-  "Post an attachment event for SESSION with the state of the channel from the GREETING of the server.
-Then post the newest page of history."
-  (let ((configuration (world-configuration (session-world session)))
-        (identifier    (session-identifier session))
-        (boundary      (getf (rest greeting) :record-sequence)))
-    (session--post session 'attachment-event
-                   :state  ':attached
-                   :detail (list :status          (rest (getf (rest greeting) :state))
-                                 :record-sequence boundary
-                                 :image-root      (history-image-root configuration identifier)
-                                 :goal-record     (history-goal-record configuration identifier)))
-    (session--deliver-history session :through boundary))
+(-> session--refresh-transcript (session session-subscription) null)
+(defun session--refresh-transcript (session subscription)
+  "Request a fresh cut if a transcript update cannot be applied."
+  (handler-case (autolith::channel-subscription-refresh subscription)
+    (error (condition)
+      (when (session--mark-closed session)
+        (session--post session 'attachment-event :state ':closed :detail (condition-report condition)))))
+  nil)
+
+(-> session--deliver-history (session) null)
+(defun session--deliver-history (session)
+  "Read and publish the next older page on the same connection."
+  (multiple-value-bind (before reset)
+      (bordeaux-threads:with-lock-held ((session--transcript-lock session))
+        (values (session--history-cursor session) (session--history-reset session)))
+    (when before
+      (let ((page (world-request (session-world session) ':history :channel-id (session-identifier session)
+                                                                  :before before :limit 128)))
+        (bordeaux-threads:with-lock-held ((session--transcript-lock session))
+          (when (and (= reset (session--history-reset session))
+                     (equal before (session--history-cursor session)))
+            (setf (session--records session) (native-transcript--merge
+                                              (session--records session) (getf page :records))
+                  (session--history-cursor session) (and (getf page :more-p) (getf page :next-cursor)))
+            (session--post-transcript session))))))
   nil)
 
 (-> session--release (session-subscription) null)
 (defun session--release (subscription)
-  "Close the connection of SUBSCRIPTION. Errors are ignored."
+  "Unsubscribe without shutting down the shared connection."
   (handler-case (autolith::channel-subscription-close subscription)
-    (error ()
-      nil))
+    (autolith::world-mux-interrupted () nil))
   nil)
 
-(-> session--attach (session string) null)
-(defun session--attach (session identifier)
-  "Attach SESSION to the opened channel IDENTIFIER.
-
-The subscription does not claim to have started the channel. For this
-reason, the work in the channel goes on after the session leaves it, as with
-a terminal that detaches. If SESSION is closed during the attachment, the
-connection is released here."
+(-> session--attach (session string string &key (:connection autolith::world-mux-connection) (:resume (or null session))) null)
+(defun session--attach (session identifier incarnation &key connection resume)
+  "Attach to IDENTIFIER. Reuse the cut from RESUME if the server and incarnation match."
   (let ((subscription (make-instance 'session-subscription
-                                     :session       session
-                                     :identifier    identifier
-                                     :configuration (world-configuration (session-world session))
-                                     :approves-p    t
-                                     :evaluates-p   t))
+                                     :session session :identifier identifier :connection connection
+                                     :fields  (list :incarnation incarnation :approves-p t)
+                                      :topics '(:state :transcript :activities :pending-input :navigate :prefill :detach
+                                                :work-started :work-finished :interaction-opened
+                                                :interaction-updated :interaction-settled)))
         (attached-p   nil))
     (bordeaux-threads:with-lock-held ((session--lock session))
-      (setf (session--identifier session)   identifier
+      (setf (session--identifier session) identifier
             (session--subscription session) subscription))
     (unwind-protect
          (unless (session-closed-p session)
-           (autolith::channel-subscription-attach subscription)
-           (setf attached-p (not (session-closed-p session))))
+            (setf (session--identity session)
+                  (list (getf (autolith::world-mux-connection-hello connection) :server-id) identifier incarnation))
+            (when resume
+              (bordeaux-threads:with-lock-held ((session--transcript-lock resume))
+                (when (and (equal (session--identity resume) (session--identity session))
+                           (not (session--refreshing-p resume)))
+                  (setf (session--cut session)            (session--cut resume)
+                        (session--records session)        (session--records resume)
+                        (session--history-cursor session) (session--history-cursor resume)))))
+            (destructuring-bind (&optional epoch cursor) (session--cut session)
+              (autolith::channel-subscription-attach subscription :epoch epoch :cursor cursor))
+           (setf attached-p (not (session-closed-p session)))
+           (when attached-p
+             (session--post session 'attachment-event :state ':attached)))
       (unless attached-p
         (session--release subscription))))
   nil)
 
-(-> session--open-served (session &key (:channel (or null string)) (:directory (or null string))
-                                      (:new-p boolean) (:launch list))
-    null)
-(defun session--open-served (session &key channel directory new-p launch)
-  "Open the channel in the running world server and attach SESSION to it.
-Post an event for each step of the opening."
-  (let ((world (session-world session)))
-    (session--attach
-     session
-     (handler-bind ((autolith::channel-loading-progress
-                      (lambda (progress)
-                        (session--post session 'attachment-event
-                                       :state  ':opening
-                                       :detail (list (autolith::channel-loading-progress-step progress)
-                                                     (autolith::channel-loading-progress-description
-                                                      progress))))))
-       (autolith::world-client-open (world-configuration world)
-                                    :directory       directory
-                                    :channel         channel
-                                    :new-p           new-p
-                                    :permission-mode (world-permission-mode world)
-                                    :immutable-p     (world-immutable-p world)
-                                    :launch          launch
-                                    :switch-p        t))))
-  nil)
-
 (-> session--open (session &key (:channel (or null string)) (:directory (or null string))
-                               (:new-p boolean) (:launch list)) null)
-(defun session--open (session &key channel directory new-p launch)
-  "Start the world server if no server runs. Open the channel, attach SESSION to it and
-deliver the newest history. Post an event for each step and for a failure."
+                                 (:new-p boolean) (:launch list) (:resume (or null session))) null)
+(defun session--open (session &key channel directory new-p launch resume)
+  "Open a channel over the shared connection and subscribe to it."
   (let ((world (session-world session)))
     (handler-case
         (progn
-          ;; The autolith command prepares the image and the helpers of the server.
           (unless (world-served-p world)
-            (session--post session 'attachment-event
-                           :state  ':opening
-                           :detail (list 0 "starting the world server"))
-            (world-start-server world))
-          ;; Retry in the same folder if the lost channel never acquired a history.
-          (when (and channel new-p
-                     (not (autolith::conversation-storage-active-pathname
-                           (autolith::conversation-pathname-for-id (world-configuration world) channel)))
-                     (not (find channel (getf (world-request world ':channels) :channels)
-                                :test #'equal :key (lambda (row) (getf (rest row) :session-id)))))
-            (setf channel nil))
-          (session--open-served session
-                                :channel   channel
-                                :directory directory
-                                :new-p     (and (null channel) new-p)
-                                :launch    launch))
+            (session--post session 'attachment-event :state ':opening :detail (list 0 "connecting to the world")))
+          (let ((connection (world-connect world)))
+            (when (and channel new-p)
+              (handler-case (world-request world ':resolve :designator channel)
+                (autolith::world-mux-request-error (condition)
+                  (if (eq (autolith::world-mux-request-error-code condition) ':not-found)
+                      (setf channel nil)
+                      (error condition)))))
+            (flet ((open-channel ()
+                     (multiple-value-bind (identifier started-p incarnation)
+                         (autolith::world-client-open connection
+                                                      :channel channel :directory directory
+                                                      :latest-p        (not (or channel new-p))
+                                                      :new-p           (and new-p (not channel))
+                                                      :permission-mode (world-permission-mode world)
+                                                      :launch launch :switch-p t
+                                                      :progress-function
+                                                      (lambda (step description)
+                                                        (session--post session 'attachment-event
+                                                                       :state ':opening :detail (list step description))))
+                       (declare (ignore started-p))
+                       (list :channel-id identifier :incarnation incarnation))))
+              (let ((result (world--call world connection #'open-channel)))
+                (session--attach session (getf result :channel-id) (getf result :incarnation)
+                                 :connection (world--connection world) :resume resume)))))
       (error (condition)
         (session--mark-closed session)
-        (session--post session 'attachment-event
-                       :state  ':failed
-                       :detail (condition-report condition)))))
+        (session--post session 'attachment-event :state ':failed :detail (condition-report condition)))))
   nil)
 
 (-> session--work (session) null)
@@ -283,16 +344,14 @@ deliver the newest history. Post an event for each step and for a failure."
   nil)
 
 (-> session-open
-    (world ui-queue &key (:generation integer) (:channel (or null string)) (:directory (or null string)) (:new-p boolean))
+    (world ui-queue &key (:generation integer) (:channel (or null string)) (:directory (or null string))
+                         (:new-p boolean) (:resume (or null session)))
     session)
-(defun session-open (world queue &key (generation 0) channel directory new-p)
-  "Start to attach to CHANNEL and return the session immediately.
-If CHANNEL is NIL, attach to the latest channel for DIRECTORY. With NEW-P,
-create a channel in DIRECTORY if CHANNEL is missing or NIL.
+(defun session-open (world queue &key (generation 0) channel directory new-p resume)
+  "Start opening CHANNEL and return the session immediately. With RESUME, try the old cut.
 
-ATTACHMENT-EVENTs are posted for the opening, and then for the attachment or
-for the failure. The attachment event contains the status of the channel. A
-HISTORY-EVENT is posted after a successful attachment."
+If CHANNEL is NIL, select the latest channel in DIRECTORY, or create one with NEW-P.
+Post the transcript and state before reporting a successful attachment."
   (let ((session (make-instance 'session :world world :queue queue :generation generation :identifier channel))
         ;; The launch options from the command line only apply to the first channel
         ;; that is opened.
@@ -303,14 +362,15 @@ HISTORY-EVENT is posted after a successful attachment."
                                        :channel   channel
                                        :directory directory
                                        :new-p     new-p
-                                       :launch    launch)))
+                                       :launch    launch
+                                       :resume    resume)))
     (setf (session--worker session)
           (bordeaux-threads:make-thread (lambda () (session--work session)) :name "AUI session"))
     session))
 
 (-> session-close (session) null)
 (defun session-close (session)
-  "Leave the channel without stopping it. Stop the delivery of events and release the connection."
+  "Leave the channel and release the subscription without stopping the world connection."
   (session--mark-closed session)
   (let ((subscription (bordeaux-threads:with-lock-held ((session--lock session))
                         (session--subscription session))))
@@ -333,7 +393,8 @@ Signal a CLIENT-ERROR if the channel is not attached."
                              (session--subscription session)))))
     (unless subscription
       (error 'client-error :message "The channel is not attached."))
-    (apply #'autolith::channel-subscription-call subscription command arguments)))
+    (world--call (session-world session) (autolith::channel-subscription-connection subscription)
+                 (lambda () (apply #'autolith::channel-subscription-call subscription command arguments)))))
 
 (-> session--report (session t function) null)
 (defun session--report (session request function)
@@ -346,7 +407,7 @@ The event contains the values of FUNCTION or the report of the failure."
     (error (condition)
       (session--post session 'result-event
                      :request request
-                     :outcome ':condition
+                     :outcome (if (world--uncertain-p condition) ':unknown ':condition)
                      :report  (condition-report condition))))
   nil)
 
@@ -358,137 +419,143 @@ Requests that wait do not delay other requests."
                                 :name "AUI request")
   nil)
 
-(-> session-submit
-    (session string &key (:images list) (:steer-p boolean) (:identifier (or null string)) (:request t)) null)
-(defun session-submit (session text &key images steer-p identifier (request ':submit))
-  "Submit TEXT and IMAGES to the channel of SESSION.
-If STEER-P is true, the submission steers the running turn.
+(-> session--upload-image (session string) string)
+(defun session--upload-image (session pathname)
+  "Upload an image in native chunks and return its resource identifier."
+  (with-open-file (stream pathname :element-type '(unsigned-byte 8))
+    (let ((size (file-length stream)))
+      (unless (<= 1 size (* 1024 1024 1024))
+        (error 'client-error :message "The image must be between 1 byte and 1 GiB."))
+      (loop with identifier = nil
+            for offset from 0 below size by (* 2 1024 1024)
+            for count = (min (- size offset) (* 2 1024 1024))
+            for bytes = (make-array count :element-type '(unsigned-byte 8))
+            for more-p = (< (+ offset count) size)
+            do (unless (= count (read-sequence bytes stream))
+                 (error 'client-error :message "The image changed while it was being read."))
+               (let ((result (session--call session ':upload
+                                             (append (list :content (cl-base64:usb8-array-to-base64-string bytes))
+                                                     (when more-p (list :more-p t))
+                                                     (if identifier
+                                                         (list :resource-id identifier :offset offset)
+                                                         (list :name (file-namestring pathname)))))))
+                 (setf identifier (getf result :resource-id)))
+            finally (return identifier)))))
 
-Prose becomes a message to the agent. Lisp forms and slash commands are run
-as in the terminal. Submissions are sent in the order in which they were made.
-IDENTIFIER is the identifier of the submission in the events of the channel."
+(-> session-submit (session string &key (:images list) (:steer-p boolean) (:source (or null keyword)) (:request t)) null)
+(defun session-submit (session text &key images steer-p source (request ':submit))
+  "Submit TEXT and local IMAGES in order. SOURCE is :QUEUE for explicit queued input."
   (session--enqueue
    session
    (lambda ()
      (session--report
       session request
       (lambda ()
-        (let ((reply (session--call
-                      session ':submit
-                      (list :text       text
-                            :images     images
-                            :steer-p    steer-p
-                            :submission (list :id     (or identifier (autolith::make-identifier))
-                                              :client (autolith::channel-subscription-client-identifier
-                                                       (session--subscription session))
-                                              :source (if steer-p ':steering ':prompt))))))
-          (values ':ok (list :busy-p (getf reply :busy-p))))))))
+        (let* ((subscription  (session--subscription session))
+               (connection-id (autolith::channel-subscription-connection-id subscription))
+               (uploads       (mapcar (lambda (path) (session--upload-image session path)) images)))
+          (values ':ok
+                  (world--call (session-world session) (autolith::channel-subscription-connection subscription)
+                               (lambda ()
+                                 (autolith::channel-subscription-submit subscription text :steer-p       steer-p
+                                                                                          :source source :uploads uploads
+                                                                                          :connection-id connection-id)))))))))
   nil)
 
-(-> session-cancel (session) null)
-(defun session-cancel (session)
-  "Cancel the running turn of the channel."
-  (session--spawn session ':cancel
-                  (lambda ()
-                    (values ':ok (session--call session ':cancel nil))))
+(-> session-cancel (session (or null string)) null)
+(defun session-cancel (session turn-token)
+  "Interrupt the exact turn named by the last state displayed in the window."
+  (when turn-token
+    (session--spawn session ':cancel
+                    (lambda ()
+                      (values ':ok (session--call session ':interrupt-turn (list :turn-token turn-token))))))
   nil)
 
-(-> session-answer (session string string) null)
-(defun session-answer (session approval value)
-  "Answer the pending APPROVAL with the offered choice VALUE."
+(-> session-answer (session list keyword &key (:value (or null string))) null)
+(defun session-answer (session approval action &key value)
+  "Send ACTION for the displayed APPROVAL revision. Pass VALUE for :CHOOSE."
   (session--spawn session ':answer
                   (lambda ()
-                    (values ':ok (session--call session ':answer (list :approval approval :value value)))))
+                    (values ':ok (session--call session ':answer-interaction
+                                                (list :interaction-id (getf approval :id)
+                                                      :revision       (getf approval :revision)
+                                                      :action         action
+                                                      :value          (or value ':null))))))
   nil)
 
-(-> session-set-mode (session keyword) null)
-(defun session-set-mode (session mode)
-  "Set the permission mode of the channel to MODE.
-MODE is :ASK, :AUTO, :SANDBOXED or :FULL-ACCESS."
-  (session--spawn session ':mode
-                  (lambda ()
-                    (values ':ok (session--call session ':mode (list :value mode)))))
-  nil)
+(-> session--set-setting (session string t) list)
+(defun session--set-setting (session name value)
+  "Set NAME with the revision from the current native settings catalogue."
+  (let ((setting (find name (getf (session--call session ':settings nil) :items)
+                       :test #'equal :key (lambda (row) (getf row :name)))))
+    (unless setting
+      (error 'client-error :message (format nil "The native service does not offer the setting ~A." name)))
+    (session--call session ':set-setting (list :name name :value (if (eq value ':false) nil value)
+                                              :revision (getf setting :revision)))))
+
+(-> session--portable-key (keyword) string)
+(defun session--portable-key (key)
+  "Name a native field for the existing AUI presentation records."
+  (let* ((parts (uiop:split-string (string-downcase key) :separator '(#\-)))
+         (words (if (equal (first (last parts)) "p") (butlast parts) parts)))
+    (apply #'concatenate 'string (first words) (mapcar #'string-capitalize (rest words)))))
 
 (-> session--portable-value (t) t)
 (defun session--portable-value (value)
-  "Convert an ACP reply to the object and array forms used by the views."
-  (typecase value
-    (hash-table
-     (cons ':object (loop for key being the hash-keys of value using (hash-value item)
-                          append (list key (session--portable-value item)))))
-    (string
-     value)
-    (vector
-     (cons ':array (map 'list #'session--portable-value value)))
+  "Convert a native result to the object and array forms used by the views."
+  (cond
+    ((and (listp value) (eq (first value) ':object))
+     (cons ':object (loop for (key item) in (rest value) append (list key (session--portable-value item)))))
+    ((and (listp value) (eq (first value) ':array))
+     (cons ':array (mapcar #'session--portable-value (rest value))))
+    ((and (consp value) (evenp (length value))
+          (loop for (key) on value by #'cddr always (keywordp key)))
+     (cons ':object (loop for (key item) on value by #'cddr
+                         append (list (session--portable-key key) (session--portable-value item)))))
+    ((consp value)
+     (cons ':array (mapcar #'session--portable-value value)))
+    ((keywordp value)
+     (string-downcase value))
     (t
-     (if (argo:json-false-p value) ':false value))))
-
-(-> session--native-arguments (session keyword list) list)
-(defun session--native-arguments (session command params)
-  "Return arguments for a native channel COMMAND from the request PARAMS."
-  (ecase command
-    ((:client-state :operations :models :settings :jobs)
-     nil)
-    (:job-cancel
-     (list (portable-get params "jobId")))
-    (:invoke
-     (let ((name  (portable-get params "operation"))
-           (input (portable-get (portable-get params "arguments") "input")))
-       (list name
-             (when input
-               ;; The picker displays labels, but native commands take typed choices.
-               (let* ((catalog (getf (session--call session ':operations nil) :result))
-                      (row     (find name (getf (getf catalog :value) :items)
-                                     :test #'equal :key (lambda (item) (getf item :name))))
-                      (match   (member input (getf row :choices) :test #'string-equal :key #'princ-to-string)))
-                 (unless match
-                   (error 'client-error :message (format nil "~A no longer offers ~A." name input)))
-                 (list (first match)))))))
-    (:set-setting
-     (let* ((name          (portable-get params "name"))
-            (value         (portable-get params "value"))
-            (configuration (world-configuration (session-world session)))
-            (setting       (find name (autolith::configuration-setting-list configuration)
-                                 :test #'string-equal :key #'autolith::setting-name)))
-       (list (intern (string-upcase name) :keyword)
-             (cond ((and setting (stringp value))
-                    (autolith::setting-parse setting value configuration))
-                   ((eq value ':false)
-                    nil)
-                   (t
-                    value)))))))
+     value)))
 
 (-> session-native-command (string) (or null keyword))
 (defun session-native-command (method)
-  "Return METHOD's channel command on servers with native operations."
-  (let ((command (second (assoc method autolith::*acp-extension-methods* :test #'equal))))
-    (and (keywordp command) command)))
+  "Return the native method for the request name used by a view."
+  (second (assoc method '(("_autolith/state" :state) ("_autolith/operations" :operations)
+                          ("_autolith/settings" :settings) ("_autolith/models" :models)
+                          ("_autolith/jobs" :jobs) ("_autolith/invoke" :invoke)
+                          ("_autolith/set-setting" :set-setting) ("_autolith/job-cancel" :job-cancel))
+                 :test #'equal)))
 
-(-> session--operation-result (session string list) list)
+(-> session--operation-result (session string list) t)
 (defun session--operation-result (session method params)
-  "Call the native channel command, or the release protocol's :OPERATION wrapper."
+  "Return the native result for one view request."
   (let ((command (session-native-command method)))
-    (if command
-        (let ((result (getf (session--call session command (session--native-arguments session command params)) :result)))
-          (list :outcome (getf result :outcome) :report (getf result :report)
-                :value (when (eq (getf result :outcome) ':ok)
-                         (session--portable-value (autolith::acp-extension-value (getf result :value))))))
-        (getf (session--call session ':operation (list :method method :params params)) :result))))
+    (case command
+      ((:state :operations :models :settings :jobs)
+       (session--call session command nil))
+      (:job-cancel
+       (session--call session command (list :job-id (portable-get params "jobId"))))
+      (:set-setting
+       (session--set-setting session (portable-get params "name") (portable-get params "value")))
+      (:invoke
+       (let* ((name      (portable-get params "operation"))
+              (fields    (list :operation name :arguments (portable-get params "arguments")))
+              (completed (autolith::channel-subscription-await-operation (session--subscription session)
+                                                                        command :fields fields)))
+         (unless (eq (getf completed :outcome) ':done)
+           (error 'client-error :message (or (getf completed :message) "The command did not finish.")))
+         (getf completed :result)))
+      (otherwise
+       (error 'client-error :message (format nil "The native service does not support ~A." method))))))
 
 (-> session-operation (session string &key (:params list) (:request t)) null)
 (defun session-operation (session method &key (params (portable-object)) (request method))
-  "Run the client operation METHOD, such as _autolith/settings, with the portable object PARAMS.
-
-Post a RESULT-EVENT that contains REQUEST and the typed outcome of the operation."
-  (session--spawn
-   session request
-   (lambda ()
-     (let* ((result  (session--operation-result session method params))
-            (outcome (getf result :outcome)))
-       (values (if (member outcome '(:ok :condition :busy :unsupported :cancelled)) outcome ':condition)
-               (getf result :value)
-               (getf result :report)))))
+  "Run METHOD using the shared native connection and post its result to the interface."
+  (session--spawn session request
+                  (lambda ()
+                    (values ':ok (session--portable-value (session--operation-result session method params)))))
   nil)
 
 (-> session-load-earlier (session) null)

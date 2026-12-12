@@ -176,12 +176,13 @@ follows in the meta ink. A command that needs the terminal says so in amber."
      *composer-toolbar-height*
      4))
 
-(-> composer-send (workbench &key (:steer-p boolean)) null)
-(defun composer-send (workbench &key (steer-p (workbench-working-p workbench)))
-  "Send the text and the attachments in the composer. Empty the composer if the message was sent."
+(-> composer-send (workbench &key (:steer-p boolean) (:queue-p boolean)) null)
+(defun composer-send (workbench &key (steer-p (workbench-working-p workbench)) queue-p)
+  "Send the composer text and attachments. With QUEUE-P, queue the message explicitly."
   (when (workbench-submit workbench (composer-text workbench)
                           :start-p t
                           :steer-p steer-p
+                          :queue-p queue-p
                           :images  (workbench-attachments workbench))
     (setf (composer-text workbench)         ""
           (workbench-attachments workbench) nil))
@@ -238,11 +239,7 @@ missing, for example, if a provider cannot be reached."
         (workbench-pick workbench choices
                         (lambda (selection)
                           (destructuring-bind (model provider) selection
-                            ;; The picker already chose a model. Do not open the terminal effort picker.
-                            (workbench-submit
-                             workbench
-                             (format nil "(let ((autolith::*application-command-interactive-p* nil)) (model ~S~@[ :provider ~S~]))"
-                                     model provider))))
+                            (workbench-invoke workbench "model" model :provider provider)))
                         :title "Model")))
   nil)
 
@@ -274,7 +271,7 @@ missing, for example, if a provider cannot be reached."
                              (or (composer--setting-options workbench "reasoning-effort")
                                  '("low" "medium" "high")))
                      (lambda (effort)
-                       (workbench-set-setting workbench "reasoning-effort" effort))
+                       (workbench-invoke workbench "effort" effort))
                      :title "Reasoning effort"
                      :x     x
                      :y     y))
@@ -292,7 +289,7 @@ missing, for example, if a provider cannot be reached."
                                             :current-p (eq (first mode) current)))
                              *permission-modes*)
                      (lambda (mode)
-                       (workbench-set-mode workbench mode))
+                       (workbench-set-setting workbench "permission-mode" (string-downcase mode)))
                      :title "Permissions"
                      :x     x
                      :y     y))

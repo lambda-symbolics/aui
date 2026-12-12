@@ -35,6 +35,7 @@
                 #:autolith
                 #:clinedi
                 #:sito
+                #:sb-posix
                 #:bordeaux-threads)
   :serial      t
   :components
@@ -53,9 +54,10 @@
       ((:file "portable")
        (:file "installation")
        (:file "world")
+       (:file "endpoint")
        (:file "edit-history")
        (:file "records")
-       (:file "history")
+       (:file "native-transcript")
        (:file "workspace")
        (:file "highlight")
        (:file "session")

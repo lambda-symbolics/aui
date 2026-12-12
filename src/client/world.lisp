@@ -2,12 +2,7 @@
 
 ;;;; -- World Client --
 
-;;; The connection of AUI to the world of channels in Autolith. It uses the
-;;; client code of the Autolith terminal: the world endpoint record to find
-;;; the server, WORLD-CLIENT-OPEN to open a channel, and WORLD-SIDEBAR for the
-;;; tree of channels. If no server runs, AUI starts one with the autolith
-;;; command. All code that uses Autolith definitions is in this directory.
-;;; The interface above it only uses the vocabulary of AUI.
+;;; Use one authenticated connection for the catalogue and all channel routes.
 
 (define-condition client-error (error)
   ((message
@@ -19,9 +14,21 @@
              (write-string (client-error-message condition) stream)))
   (:documentation "A failure in the communication with Autolith. The interface reports these failures instead of crashing."))
 
+(-> world--uncertain-p (condition) boolean)
+(defun world--uncertain-p (condition)
+  "Return true if the server may have applied a change before the connection broke."
+  (and (typep condition 'autolith::world-mux-interrupted)
+       (autolith::world-mux-interrupted-operation-id condition)
+       (autolith::world-mux-interrupted-possibly-executed-p condition)
+       t))
+
 (-> condition-report (condition) string)
 (defun condition-report (condition)
   "Return the report of CONDITION, cut to at most 2000 characters."
+  (when (world--uncertain-p condition)
+    (return-from condition-report
+      (format nil "the outcome of ~A is unknown. Check the channel before trying again"
+              (string-downcase (symbol-name (autolith::world-mux-interrupted-method condition))))))
   (let ((report (handler-case (princ-to-string condition)
                   (error ()
                     (format nil "~A" (type-of condition))))))
@@ -50,6 +57,23 @@
     :accessor      world-launch
     :type          list
     :documentation "The launch options given on the command line. They only apply to the first channel that is opened.")
+   (connection
+    :initform      nil
+    :accessor      world--connection
+    :documentation "The shared connection to the native channel service.")
+   (resumption
+    :initform      (autolith::make-world-mux-resumption)
+    :accessor      world--resumption
+    :documentation "The private handle for reclaiming the operation scope on reconnect.")
+   (connection-lock
+    :initform      (bordeaux-threads:make-lock "AUI world connection")
+    :reader        world--connection-lock
+    :documentation "The lock used to serialize endpoint acquisition.")
+   (endpoint
+    :initarg       :endpoint
+    :initform      nil
+    :accessor      world--endpoint
+    :documentation "The private endpoint received at launch, consumed on the first connection.")
    (sidebar
     :initform      nil
     :accessor      world--sidebar
@@ -145,21 +169,28 @@
 
 (-> world-start-watching (world) null)
 (defun world-start-watching (world)
-  "Start to gather the channels of WORLD on a thread created by Autolith.
-Do nothing if the gathering already runs."
+  "Start gathering native catalogue pages on a worker."
   (unless (world--sidebar world)
-    (let ((sidebar (autolith::world-sidebar-create (world-configuration world))))
-      (autolith::world-sidebar-start sidebar)
-      (setf (world--sidebar world) sidebar)))
+    (let ((sidebar (autolith::world-sidebar-create
+                    (lambda (method fields)
+                      (let ((connection (world--connection world)))
+                        (unless connection
+                          (error 'client-error :message "The world is not connected."))
+                        (autolith::world-mux-call connection method :fields fields))))))
+      (setf (world--sidebar world) sidebar)
+      (autolith::world-sidebar-start sidebar)))
   nil)
 
 (-> world-stop-watching (world) null)
 (defun world-stop-watching (world)
-  "Stop gathering the channels of WORLD and wait for the gathering thread to finish."
-  (let ((sidebar (world--sidebar world)))
+  "End the native connection and stop gathering catalogue pages."
+  (let ((connection (world--connection world))
+        (sidebar    (world--sidebar world)))
+    (when connection
+      (autolith::world-mux-begin-close connection))
     (when sidebar
-      (autolith::world-sidebar-stop sidebar)
-      (setf (world--sidebar world) nil)))
+      (setf (world--sidebar world) nil)
+      (autolith::world-sidebar-stop sidebar)))
   nil)
 
 (-> world-refresh (world) boolean)
@@ -346,101 +377,149 @@ Otherwise, close the node."
 
 ;;;; -- World Requests --
 
-(-> world--entry (world) (or null cons))
-(defun world--entry (world)
-  "Return the endpoint of the world server of WORLD if the server answers.
-Otherwise, return NIL."
-  (autolith::world-client-entry (world-configuration world)))
-
-(-> world--last-line (string) string)
-(defun world--last-line (text)
-  "Return the last nonblank line of TEXT without surrounding whitespace.
-Return the empty string if there is no such line."
-  (or (find-if (lambda (line)
-                 (plusp (length line)))
-               (mapcar (lambda (line)
-                         (string-trim '(#\Space #\Tab #\Return) line))
-                       (uiop:split-string text :separator '(#\Newline)))
-               :from-end t)
-      ""))
-
 (-> world-served-p (world) boolean)
 (defun world-served-p (world)
-  "Return T if the server of WORLD answers or is starting."
-  (let ((configuration (world-configuration world)))
-    (and (or (autolith::world-client-entry configuration)
-             (autolith::world-server-running-p configuration))
-         t)))
+  "Return true while WORLD has a native connection or is resuming a checkpoint."
+  (let ((connection (world--connection world)))
+    (and connection (not (autolith::world-mux-connection-closed-p connection)))))
 
-(-> world--run-autolith (world &rest string) (values (or null integer) (or null string)))
-(defun world--run-autolith (world &rest arguments)
-  "Run the autolith command with ARGUMENTS for WORLD.
-Return the exit code and the last line written by the command, or NIL if the
-command wrote nothing.
+(-> world--resubscribe (world autolith::world-mux-connection) null)
+(defun world--resubscribe (world connection)
+  "Replace a lost sidebar subscription outside the mux callback."
+  (bordeaux-threads:make-thread
+   (lambda ()
+     (bordeaux-threads:with-lock-held ((world--connection-lock world))
+       (let ((sidebar (world--sidebar world)))
+         (when (and sidebar (eq connection (world--connection world)) (world-served-p world))
+           (handler-case (world--watch-connection world connection)
+             (error () (autolith::world-sidebar-disconnected sidebar)))))))
+   :name "AUI sidebar resubscription")
+  nil)
 
-The command is the launcher of the Autolith used to build this client. If the
-configuration of WORLD contains a site configuration root, the root is passed
-in the environment of the command."
-  (let ((site (autolith::config :site-config-root (world-configuration world))))
-    (multiple-value-bind (output complaint code)
-        (uiop:run-program (append (when site
-                                    (list "env" (format nil "AUTOLITH_SITE_CONFIG_ROOT=~A"
-                                                        (uiop:native-namestring site))))
-                                  (cons (installation-program) arguments))
-                          :input               nil
-                          :output              ':string
-                          :error-output        ':string
-                          :ignore-error-status t)
-      (let ((said (world--last-line (if (plusp (length (world--last-line complaint)))
-                                        complaint
-                                        output))))
-        (values code (and (plusp (length said)) said))))))
+(-> world--watch-connection (world autolith::world-mux-connection) null)
+(defun world--watch-connection (world connection)
+  "Subscribe to catalogue changes if the sidebar is in use."
+  (let ((sidebar (world--sidebar world)))
+    (when sidebar
+      (autolith::world-mux-subscribe
+       connection :topics           '(:world-changed)
+                  :prepare-function (lambda (cut)
+                                      (unless (eq (getf cut :status) ':resumed)
+                                        (autolith::world-sidebar-invalidate sidebar nil)))
+                  :event-function   (lambda (event)
+                                      (autolith::world-sidebar-invalidate
+                                       sidebar (getf (getf (rest event) :data) :domains)))
+                  :close-function   (lambda (reason)
+                                      (when (eq connection (world--connection world))
+                                        (autolith::world-sidebar-disconnected sidebar)
+                                        (when (eq reason ':resync-required)
+                                          (world--resubscribe world connection)))))))
+  nil)
+
+(-> world--handshake (world list) autolith::world-mux-connection)
+(defun world--handshake (world endpoint)
+  "Reclaim the operation scope. Allow time for the server to release the old connection."
+  (let ((previous (world--connection world)))
+    (when previous
+      (autolith::world-mux-await-closed previous)
+      (unless (equal (getf endpoint :server-id)
+                     (getf (autolith::world-mux-connection-hello previous) :server-id))
+        (setf (world--resumption world) (autolith::make-world-mux-resumption)))))
+  (loop for attempt from 0
+        do (handler-case
+               (return (autolith::world-mux-connect endpoint :capabilities '(:approvals)
+                                                             :resumption   (world--resumption world)))
+             (autolith::world-mux-request-error (condition)
+               (unless (and (< attempt 20) (eq (autolith::world-mux-request-error-code condition) ':busy))
+                 (error condition))
+               (sleep 0.1)))))
+
+(-> world-connect (world) autolith::world-mux-connection)
+(defun world-connect (world)
+  "Return the shared connection. Get a fresh endpoint if the connection closed."
+  (bordeaux-threads:with-lock-held ((world--connection-lock world))
+    (unless (world-served-p world)
+      (let* ((configuration (world-configuration world))
+             (endpoint      (or (shiftf (world--endpoint world) nil)
+                              (endpoint-from-launcher configuration :immutable-p (world-immutable-p world))))
+             (connection    (world--handshake world endpoint)))
+        (unwind-protect
+             (let ((hello (autolith::world-mux-connection-hello connection)))
+               (unless (equal (getf endpoint :server-id) (getf hello :server-id))
+                 (error 'client-error :message "The launcher and server identities differ."))
+               (unless (member ':approvals (getf hello :capabilities))
+                 (error 'client-error :message "The server did not grant access to approval requests."))
+               (world--watch-connection world connection)
+               (setf (world--connection world) connection)
+               (when (world--sidebar world)
+                 (autolith::world-sidebar-invalidate (world--sidebar world) nil)))
+          (unless (eq (world--connection world) connection)
+            (autolith::world-mux-begin-close connection)))))
+    (world--connection world)))
 
 (-> world-start-server (world) null)
 (defun world-start-server (world)
-  "Start the server of WORLD with the autolith command if no server runs.
-Return when the command has finished.
-
-The image and the helpers needed by the server are prepared by the command.
-Signal a CLIENT-ERROR if the command fails and no server runs. The error
-contains the last line written by the command."
-  (unless (world-served-p world)
-    (multiple-value-bind (code said) (world--run-autolith world "start")
-      (unless (or (eql code 0) (world-served-p world))
-        (error 'client-error
-                 :message (format nil "Could not start the world server with ~A (exit ~A)~:[: no diagnostic output~;: ~:*~A~]"
-                                  (installation-program) code said)))))
+  "Connect to the world. Start the server through the Autolith launcher if needed."
+  (world-connect world)
   nil)
+
+(-> world--receipt (world list string) list)
+(defun world--receipt (world hello operation)
+  "Look up a lost reply if the server and operation scope match the original connection."
+  (let* ((connection (world-connect world))
+         (current    (autolith::world-mux-connection-hello connection))
+         (scope      (getf hello :operation-scope))
+         (fields     (list :operation-id operation)))
+    (when (and scope (equal scope (getf current :operation-scope))
+               (equal (getf hello :server-id) (getf current :server-id)))
+      (loop repeat 20
+            do (let ((receipt (autolith::world-mux-call connection ':operation-status :fields fields)))
+                 (case (getf receipt :status)
+                   (:pending
+                    (sleep 0.1))
+                   (:settled
+                    (return (getf receipt :outcome)))
+                   (otherwise
+                    (return nil))))))))
+
+(-> world--call (world autolith::world-mux-connection function) t)
+(defun world--call (world connection function)
+  "Call FUNCTION once. Recover a lost mutation reply from the server ledger if possible."
+  (let ((hello (autolith::world-mux-connection-hello connection)))
+    (handler-case (funcall function)
+      (autolith::world-mux-interrupted (condition)
+        (unless (and (world--uncertain-p condition)
+                     (not (eq (autolith::world-mux-interrupted-method condition) ':stop)))
+          (error condition))
+        (let ((outcome (handler-case
+                           (progn
+                             (unless (autolith::world-mux-interrupted-reconnect-id condition)
+                               (autolith::world-mux-await-closed connection))
+                            (world--receipt world hello (autolith::world-mux-interrupted-operation-id condition)))
+                         (error () nil))))
+          (case (first outcome)
+            (:result
+             (second outcome))
+            (:error
+             (let ((failure (second outcome)))
+               (autolith::world-mux-reject (getf failure :code) (getf failure :message) (getf failure :details))))
+            (otherwise
+             (error condition))))))))
+
+(-> world-request (world keyword &rest t) t)
+(defun world-request (world operation &rest arguments)
+  "Send OPERATION on the current connection without retrying a failed request."
+  (let ((connection (world--connection world)))
+    (unless connection
+      (error 'client-error :message "The world is not connected."))
+    (world--call world connection (lambda () (autolith::world-mux-call connection operation :fields arguments)))))
 
 (-> world-stop-server (world) null)
 (defun world-stop-server (world)
-  "Stop the server of WORLD with the autolith command. This also stops the work
-in all channels. Return when the command has finished.
-
-The channels and their histories are kept. Signal a CLIENT-ERROR if the
-command fails and the server still answers. The error contains the last line
-written by the command."
-  (when (world--entry world)
-    (multiple-value-bind (code said) (world--run-autolith world "stop")
-      (unless (or (eql code 0) (null (world--entry world)))
-        (error 'client-error
-               :message (format nil "The world server did not stop~:[.~;: ~:*~A~]" said)))))
+  "Stop the native world and verify the server acknowledgement before EOF."
+  (unless (eq (getf (world-request world ':stop) :status) ':stopped)
+    (error 'client-error :message "The server did not acknowledge shutdown."))
   nil)
-
-(-> world-request (world keyword &rest t) list)
-(defun world-request (world operation &rest arguments)
-  "Send OPERATION with ARGUMENTS to the server of WORLD. Return the fields of the answer.
-
-Signal a CLIENT-ERROR if no server runs or if the request fails."
-  (let ((entry (world--entry world)))
-    (unless entry
-      (error 'client-error :message "No world server is running."))
-    (let ((query (if (fboundp 'autolith::world-terminal-query-record)
-                     'autolith::world-terminal-query-record
-                     'autolith::localgroup-query-record)))
-      (handler-case (rest (funcall query entry operation arguments))
-        (autolith::autolith-error (condition)
-          (error 'client-error :message (condition-report condition)))))))
 
 (-> world-tell (world string string) list)
 (defun world-tell (world channel text)
@@ -450,39 +529,34 @@ Signal a CLIENT-ERROR if no server runs or if the request fails."
 (-> world-close-channel (world string) list)
 (defun world-close-channel (world channel)
   "Ask the server to close CHANNEL. The history of the channel is kept."
-  (world-request world ':close :channel channel))
+  (world-request world ':close :channel-id channel))
+
+(-> world-participant-channel (world string) (or null string))
+(defun world-participant-channel (world identifier)
+  "Look up the channel where the participant with IDENTIFIER now resides."
+  (getf (world-request world ':resolve :participant-id identifier) :channel-id))
 
 (-> world-participants (world) list)
 (defun world-participants (world)
-  "Return the participants of WORLD, read from the durable world.
-Each participant is a property list of :NAME, :KIND, :IDENTIFIER and :RESIDENCE.
-Return NIL if the world cannot be read."
-  (handler-case
-      (let ((durable (autolith::world-load (world-configuration world))))
-        (loop for participant in (autolith::world-participants durable)
-              collect (list :name       (autolith::participant-name participant)
-                            :kind       (autolith::participant-kind participant)
-                            :identifier (autolith::participant-identifier participant)
-                            :residence  (autolith::participant-residence participant))))
-    (error ()
-      nil)))
-
-
-;;;; -- Deleting a Channel --
-
-(-> world-delete-channel (world string) integer)
-(defun world-delete-channel (world channel)
-  "Delete CHANNEL, all channels nested in it and their histories.
-Return the number of deleted channels.
-
-Channels that are shown somewhere or that still have work running cannot be
-deleted. Signal a CLIENT-ERROR with the reason if the deletion fails."
-  (handler-case (autolith::channel-remove (world-configuration world) (list channel) :tool-name "the window")
-    (autolith::autolith-error (condition)
-      (error 'client-error :message (autolith::autolith-error-message condition)))
-    (error (condition)
-      (error 'client-error
-             :message (format nil "The channel could not be deleted: ~A" (condition-report condition))))))
+  "Read participant names from a consistent native catalogue on the shared connection."
+  (loop repeat 2
+        do (loop with revision = nil
+                 with participants = nil
+                 for offset = 0 then next
+                 for page = (world-request world ':catalogue :revision revision :offset offset)
+                 for next = (getf page :next-offset)
+                 until (getf page :stale-p)
+                 do (setf revision (getf page :revision))
+                    (dolist (row (getf page :records))
+                      (when (eq (getf row :kind) ':participant)
+                        (push (list :name       (getf row :name)
+                                    :kind       (getf row :participant-kind)
+                                    :identifier (getf row :participant-id)
+                                    :residence  (getf row :channel-id))
+                              participants)))
+                 unless next
+                   do (return-from world-participants (nreverse participants))))
+  (error 'client-error :message "The catalogue changed while reading participants."))
 
 
 ;;;; -- Signing In --
