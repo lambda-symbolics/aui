@@ -131,23 +131,17 @@ Channels in open and closed groups are searched."
      :y (stage-pointer-y stage)))
   nil)
 
-(-> paint-channel-state (t integer integer &key (:waiting-for-jobs-p boolean)) null)
-(defun paint-channel-state (state x y &key waiting-for-jobs-p)
-  "Draw the mark of a channel in STATE in the 12 by 12 box at X, Y.
-
-A working channel has a green dot. An idle channel has a ring, with a green point
-in it if WAITING-FOR-JOBS-P is true. A channel that is absent from the server has a speck."
-  (case state
-    ((:active :working :cancelling)
-     (paint-mark ':dot x y :size 12 :color (accent-color)))
-    ((:idle :paused)
-     ;; An idle channel that waits for jobs has a green point in the ring.
-     (paint-mark ':ring x y :size 12)
-     (when waiting-for-jobs-p
-       (paint-mark ':point x y :size 12 :color (accent-color))))
-    (:absent
+(-> paint-channel-state (list integer integer) null)
+(defun paint-channel-state (row x y)
+  "Draw the state of the agent in ROW in the 12 by 12 box at X, Y."
+  (cond
+    ((channel-row-waiting-p row)
+     (paint-mark ':dot x y :size 12 :color *amber*))
+    ((channel-row-working-p row)
+     (paint-mark ':dot x y :size 12 :color *green*))
+    ((eq (getf row :state) ':absent)
      (paint-fill (+ x 5) (+ y 5) :width 2 :height 2))
-    (otherwise
+    (t
      (paint-mark ':ring x y :size 12)))
   nil)
 
@@ -159,7 +153,6 @@ in it if WAITING-FOR-JOBS-P is true. A channel that is absent from the server ha
          (current-p  (or (getf entry :current-p)
                          (equal identifier (workbench-channel workbench))))
          (hot-p      (stage-hot-p stage region))
-         (state      (getf entry :state))
          (indent     (+ 14 (sidebar--indent entry) (* 16 (or (getf entry :depth) 0))))
          (height     *sidebar-row-height*)
          (unread     (or (getf entry :unread) 0))
@@ -168,8 +161,7 @@ in it if WAITING-FOR-JOBS-P is true. A channel that is absent from the server ha
     (flet ((content ()
              (let ((mark-y (+ y (floor (- height 12) 2)))
                    (right  (- (+ x width) 10)))
-               (paint-channel-state state (+ x indent) mark-y
-                                    :waiting-for-jobs-p (and (getf entry :waiting-for-jobs-p) t))
+               (paint-channel-state entry (+ x indent) mark-y)
                (when (plusp mentions)
                  (decf right (+ 6 (paint-badge (format nil "@~D" mentions) :right right :y y :height height))))
                (when (plusp unread)

@@ -126,6 +126,10 @@
   (let* ((data       (getf record :data))
          (text       (native-transcript--text record))
          (properties (list :identifier (native-transcript--identifier (getf record :id)) :time (getf record :time))))
+    (when (and (eq (getf record :kind) ':notice) (equal (getf data :name) "yield"))
+      (return-from native-transcript--entry
+        (apply #'record--yield-notice (getf data :author) (getf data :live-agent-count) (getf data :live-job-count)
+               properties)))
     (when (and (eq (getf record :kind) ':notice) (uiop:string-prefix-p "! " text))
       (let ((notice (record--cache-notice (subseq text 2) (getf record :time))))
         (when notice

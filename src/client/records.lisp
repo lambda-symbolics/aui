@@ -441,6 +441,19 @@ Return T if the names were added."
                          :text (string-right-trim '(#\Space #\Tab) (subseq words 0 break))
                          :body (and break (string-trim '(#\Space #\Tab #\Newline) (subseq words (1+ break)))))))))
 
+(-> record--yield-notice (t t t &key (:time (or null integer)) (:identifier (or null string))) (or null notice-entry))
+(defun record--yield-notice (author agents jobs &key time identifier)
+  "Return a notice for AUTHOR or NIL if neither AGENTS nor JOBS is a positive count."
+  (let ((body (cond
+                ((typep agents '(integer 1))
+                 (if (typep jobs '(integer 1))
+                     (format nil "yielded (waiting for ~D agent~:P and ~D job~:P)" agents jobs)
+                     (format nil "yielded (waiting for ~D agent~:P)" agents)))
+                ((typep jobs '(integer 1))
+                 (format nil "yielded (~D job~:P will wake AL soon)" jobs)))))
+    (when body
+      (make-instance 'notice-entry :identifier identifier :time time :text (or (portable-string author) "AL") :body body))))
+
 (-> record->entry (projector list) (or null entry))
 (defun record->entry (projector record)
   "Return the transcript entry for RECORD, or NIL if RECORD has no entry.
@@ -458,11 +471,9 @@ of the call in the transcript of PROJECTOR."
     (:side-status
      (record--side-status record))
     (:assistant-yield
-     (let ((count (getf (rest record) :job-count)))
-       (when (and (integerp count) (plusp count))
-         (make-instance 'notice-entry
-                        :time (record--time record)
-                        :text (format nil "yielded: the agent waits for ~D job~:P" count)))))
+     (let ((fields (rest record)))
+       (record--yield-notice (getf fields :author) (getf fields :agent-count) (getf fields :job-count)
+                             :time (record--time record))))
     ((:summary :native-compaction)
      (make-instance 'marker-entry :time (record--time record) :label *compaction-label*))
     (:turn-aborted

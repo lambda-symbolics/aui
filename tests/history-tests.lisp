@@ -31,6 +31,19 @@
     (fiveam:signals native-transcript-gap
       (native-transcript-update next '(:op :append :id "b" :offset 0 :text "δ")))))
 
+(fiveam:test yield-notices-show-the-author-and-the-positive-counts
+  (let* ((records                          '((:id "a" :kind :notice :data (:name "yield" :text "" :author "review" :live-agent-count 1 :live-job-count nil))
+                                             (:id "b" :kind :notice :data (:name "yield" :text "" :author "build" :live-agent-count 2 :live-job-count 1))
+                                             (:id "c" :kind :notice :data (:name "yield" :text "" :live-job-count 3))
+                                             (:id "d" :kind :notice :data (:name "yield" :text "" :live-job-count 0))))
+         (autolith::*world-frame-keywords* (autolith::world-mux--wire-table))
+         (reply                            (autolith::world-frame-decode (autolith::world-frame-encode (list :reply :result records))))
+         (notices                          (native-transcript-entries (getf (rest reply) :result))))
+    (fiveam:is (equal '("review" "build" "AL") (mapcar #'notice-entry-text notices)))
+    (fiveam:is (search "1 agent" (notice-entry-body (first notices))))
+    (fiveam:is (search "2 agents and 1 job" (notice-entry-body (second notices))))
+    (fiveam:is (search "3 jobs" (notice-entry-body (third notices))))))
+
 (fiveam:test paging-in-a-call-joins-its-nested-arguments-to-the-result
   (let* ((result '(:id "r" :order (3 0) :kind :tool-result
                    :data (:call-id ("scope" "c") :name "procedure.run" :status :error :text "failed")))

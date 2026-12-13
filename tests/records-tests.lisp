@@ -475,14 +475,15 @@ The sequence number of the record is SEQUENCE, and the wire JSON is WIRE-JSON."
                                                            (list :id "y" :parent "x"))))))
   ;; Working channels are listed first among siblings.
   ;; Channels that are absent from the server are listed last.
-  (fiveam:is (equal '("busy" "under-busy" "waits" "rests" "gone")
+  (fiveam:is (equal '("busy" "under-busy" "agents" "waits" "rests" "gone")
                     (mapcar (lambda (row)
                               (getf row :id))
                             (channel-descendants
                              "top"
                              (list (list :id "gone" :parent "top" :state ':absent)
                                    (list :id "rests" :parent "top" :state ':idle)
-                                   (list :id "waits" :parent "top" :state ':idle :waiting-for-jobs-p t)
+                                   (list :id "agents" :parent "top" :state ':idle :waiting-for-agents-p t)
+                                   (list :id "waits" :parent "top" :state ':working :waiting-for-jobs-p t)
                                    (list :id "under-busy" :parent "busy" :state ':absent)
                                    (list :id "busy" :parent "top" :state ':working))))))
   (fiveam:is (channel-row-working-p (list :id "a" :state ':working)))

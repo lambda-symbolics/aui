@@ -238,21 +238,22 @@ The :KIND of the list is :INBOX, :WORKSPACE or :CHANNEL."))
 (defmethod world--entry-row ((entry autolith::sidebar-channel))
   "Return the channel entry ENTRY as a channel row.
 The row contains the name and the state of the agent and the unread counts."
-  (list* :kind               ':channel
-         :id                 (autolith::sidebar-entry-identifier entry)
-         :parent             (autolith::sidebar-channel-parent entry)
-         :name               (autolith::sidebar-entry-name entry)
-         :title              (autolith::sidebar-channel-title entry)
-         :path               (autolith::sidebar-channel-path entry)
-         :depth              (autolith::sidebar-channel-depth entry)
-         :indent             2
-         :state              (autolith::sidebar-channel-state entry)
-         :waiting-for-jobs-p (autolith::sidebar-channel-waiting-for-jobs-p entry)
-         :attached-p         (autolith::sidebar-channel-attached-p entry)
-         :current-p          (autolith::sidebar-entry-current-p entry)
-         :unread             (autolith::sidebar-entry-unread entry)
-         :mentions           (autolith::sidebar-channel-mentions entry)
-         :pending            (autolith::sidebar-channel-pending entry)
+  (list* :kind                 ':channel
+         :id                   (autolith::sidebar-entry-identifier entry)
+         :parent               (autolith::sidebar-channel-parent entry)
+         :name                 (autolith::sidebar-entry-name entry)
+         :title                (autolith::sidebar-channel-title entry)
+         :path                 (autolith::sidebar-channel-path entry)
+         :depth                (autolith::sidebar-channel-depth entry)
+         :indent               2
+         :state                (autolith::sidebar-channel-state entry)
+         :waiting-for-jobs-p   (autolith::sidebar-channel-waiting-for-jobs-p entry)
+         :waiting-for-agents-p (autolith::sidebar-channel-waiting-for-agents-p entry)
+         :attached-p           (autolith::sidebar-channel-attached-p entry)
+         :current-p            (autolith::sidebar-entry-current-p entry)
+         :unread               (autolith::sidebar-entry-unread entry)
+         :mentions             (autolith::sidebar-channel-mentions entry)
+         :pending              (autolith::sidebar-channel-pending entry)
          (world--fold-row entry)))
 
 (-> world-entries (world) list)
@@ -301,20 +302,24 @@ each gathering of the tree."
           (setf (world--rows world) (cons gathered rows))
           rows))))
 
+(-> channel-row-waiting-p (list) boolean)
+(defun channel-row-waiting-p (row)
+  "Return T if the agent in ROW is waiting for jobs or other agents."
+  (or (getf row :waiting-for-jobs-p) (getf row :waiting-for-agents-p)))
+
 (-> channel-row-working-p (list) boolean)
 (defun channel-row-working-p (row)
-  "Return T if the channel described by ROW is doing work."
-  (and (member (getf row :state) '(:active :working :cancelling)) t))
+  "Return T if the agent in ROW is working."
+  (and (member (getf row :state) '(:active :working :cancelling)) (not (channel-row-waiting-p row))))
 
 (-> channel-row--rank (list) integer)
 (defun channel-row--rank (row)
-  "Return the sort rank of the channel of ROW among the siblings.
-Channels at work have rank 0. Channels that wait for jobs have rank 1.
-Absent channels have rank 3. All other channels have rank 2."
+  "Return the rank of ROW among sibling channels. Sort working agents first,
+then waiting agents, then other idle agents and finally absent channels."
   (cond
     ((channel-row-working-p row)
      0)
-    ((getf row :waiting-for-jobs-p)
+    ((channel-row-waiting-p row)
      1)
     ((eq (getf row :state) ':absent)
      3)

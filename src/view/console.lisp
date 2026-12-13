@@ -155,10 +155,12 @@ here."
 
 (-> console--child-words (list) (or null string))
 (defun console--child-words (row)
-  "Return the activity of the channel of ROW in words, which are working or waiting for jobs. Return NIL if the channel is idle."
+  "Describe the activity of the agent in ROW. Return NIL if there is no activity."
   (cond
     ((channel-row-working-p row)
      "working")
+    ((getf row :waiting-for-agents-p)
+     (if (getf row :waiting-for-jobs-p) "waiting for agents and jobs" "waiting for agents"))
     ((getf row :waiting-for-jobs-p)
      "waiting for jobs")
     (t
@@ -317,13 +319,12 @@ here."
          (indent     (+ 2 (* 16 (or (getf row :depth) 0))))
          (bold       (text-style ':meta-bold))
          (meta       (text-style ':meta))
-         (green      (text-style ':meta :color *green*))
+         (activity   (text-style ':meta :color (if (channel-row-waiting-p row) *amber* *green*)))
          (words      (console--child-words row))
-         (words-w    (if words (+ 10 (text-width words green)) 0))
+         (words-w    (if words (+ 10 (text-width words activity)) 0))
          (right      (- (+ x width) 6)))
     (flet ((content ()
-             (paint-channel-state (getf row :state) (+ x indent) (+ y (floor (- height 12) 2))
-                                  :waiting-for-jobs-p (and (getf row :waiting-for-jobs-p) t))
+             (paint-channel-state row (+ x indent) (+ y (floor (- height 12) 2)))
              (multiple-value-bind (name title) (sidebar--channel-label row)
                (let* ((text-x (+ x indent 20))
                       (fitted (text-fit name bold (max 0 (- right words-w text-x))))
@@ -337,7 +338,7 @@ here."
                                   :width  room
                                   :height height))))
              (when words
-               (paint-text-in words green
+               (paint-text-in words activity
                               :x      (- right words-w -10)
                               :y      y
                               :width  (- words-w 10)
