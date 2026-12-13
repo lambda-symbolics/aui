@@ -76,56 +76,49 @@
         (concatenate 'string "[partial record]" (string #\Newline) text)
         text)))
 
-(-> native-transcript--field (string list) t)
-(defun native-transcript--field (name fields)
-  "Return the value paired with NAME in the public tool details."
-  (second (assoc name fields :test #'equal)))
-
-(-> native-transcript--stream (list) list)
-(defun native-transcript--stream (fields)
-  "Translate one retained output stream into the fields used for display."
-  (let* ((name   (native-transcript--field "stream" fields))
-         (stream (find name '(:combined :stdout :stderr) :test #'string-equal))
-         (head   (native-transcript--field "head" fields))
-         (tail   (native-transcript--field "tail" fields)))
-    (when (and stream (or (portable-string head) (portable-string tail)))
-      (list :stream stream :head head :tail tail :omitted-bytes (native-transcript--field "omitted-bytes" fields)))))
-
-(-> native-transcript--details (list) list)
-(defun native-transcript--details (fields)
-  "Select the tool details that have a dedicated display in AUI."
-  (let ((streams   (remove nil (mapcar #'native-transcript--stream (native-transcript--field "output-streams" fields))))
-        (warning   (native-transcript--field "delimiter-warning-p" (native-transcript--field "resource-edit" fields)))
-        (backtrace (native-transcript--field "backtrace" (native-transcript--field "evaluation" fields))))
-    (cond (streams
-           (list :output-streams streams))
-          (warning
-           (list :resource-edit (list :delimiter-warning-p t)))
-          ((stringp backtrace)
-           (list :evaluation (list :backtrace backtrace))))))
-
-(-> native-transcript--tool (list list) tool-entry)
-(defun native-transcript--tool (record result)
-  "Make one tool row from RECORD and RESULT."
-  (let* ((data      (getf record :data))
-         (arguments (getf data :arguments))
-         (source    (if (and (consp arguments) (eq (first arguments) ':object))
-                        (autolith::application-client--structured-value arguments)
-                        (autolith::json-object)))
-         (entry     (record--tool-entry (or (getf data :name) "tool") source
-                                        :time            (getf record :time)
-                                        :call-identifier (native-transcript--identifier (getf data :call-id))
-                                        :status          (cond
-                                                           ((null result)
-                                                            ':running)
-                                                           ((eq (getf (getf result :data) :status) ':error)
-                                                            ':failed)
-                                                           (t
-                                                            ':completed)))))
-    (setf (entry-identifier entry) (native-transcript--identifier (getf record :id))
-          (tool-entry-details entry) (native-transcript--details (getf (getf result :data) :details))
-          (tool-entry-output entry) (when result (native-transcript--text result)))
+(-> native-transcript--tool (list) tool-entry)
+(defun native-transcript--tool (record)
+  "Make a tool row from a call or result RECORD."
+  (let* ((data  (getf record :data))
+         (entry (record--tool-entry (or (getf data :name) "tool") (or (getf data :arguments) (autolith::json-object))
+                                    :time            (getf record :time)
+                                    :call-identifier (native-transcript--identifier (getf data :call-id))
+                                    :status          ':running)))
+    (setf (entry-identifier entry) (native-transcript--identifier (getf record :id)))
     entry))
+
+(-> native-transcript--result (tool-entry list tool-status) null)
+(defun native-transcript--result (entry record status)
+  "Set the STATUS and output of ENTRY from a tool result or job completion RECORD."
+  (setf (tool-entry-status entry) status
+        (tool-entry-details entry) (getf (getf record :data) :details)
+        (tool-entry-output entry) (native-transcript--text record))
+  nil)
+
+(-> native-transcript--completion (list hash-table) (or null notice-entry))
+(defun native-transcript--completion (record jobs)
+  "Update the matching tool in JOBS from RECORD. Return a notice if the tool is outside the page."
+  (let* ((data    (getf record :data))
+         (id      (getf data :job-id))
+         (entry   (gethash id jobs))
+         (outcome (find (getf data :status) '(:success :failure :cancelled :aborted :cancellation-pending)
+                        :key #'string-downcase :test #'equal)))
+    (if (and entry outcome)
+        (native-transcript--result entry record (case outcome
+                                                 (:success
+                                                  ':completed)
+                                                 (:cancellation-pending
+                                                  ':running)
+                                                 (otherwise
+                                                  ':failed)))
+        (let* ((details (getf data :details))
+               (shell   (when (and (equal (getf data :label) "shell.run") (getf details :output-streams))
+                          (list :details details)))
+               (notice  (record--job-notice (list :job-id id :outcome outcome :summary (native-transcript--text record)
+                                                  :transcript-shell shell)
+                                            (getf record :time))))
+          (setf (entry-identifier notice) (native-transcript--identifier (getf record :id)))
+          notice))))
 
 (-> native-transcript--entry (list) (or null entry))
 (defun native-transcript--entry (record)
@@ -166,22 +159,32 @@
 (-> native-transcript-entries (list) list)
 (defun native-transcript-entries (records)
   "Make transcript entries in the order of RECORDS. Put each tool result under the matching call."
-  (let ((calls   (make-hash-table :test #'equal))
-        (results (make-hash-table :test #'equal)))
-    (dolist (record records)
-      (let ((identifier (getf (getf record :data) :call-id)))
-        (case (getf record :kind)
-          (:tool-call
-           (setf (gethash identifier calls) t))
-          (:tool-result
-           (setf (gethash identifier results) record)))))
+  (let ((calls (make-hash-table :test #'equal))
+        (jobs  (make-hash-table :test #'equal)))
     (loop for record in records
-          for call = (getf (getf record :data) :call-id)
+          for data = (getf record :data)
+          for call = (getf data :call-id)
           for entry = (case (getf record :kind)
                         (:tool-call
-                         (native-transcript--tool record (gethash call results)))
+                         (setf (gethash call calls) (native-transcript--tool record)))
                         (:tool-result
-                         (unless (gethash call calls) (native-transcript--tool record record)))
+                         (let* ((prior  (gethash call calls))
+                                (tool   (or prior (native-transcript--tool record)))
+                                (job    (getf data :job-id))
+                                (status (cond (job
+                                               ':running)
+                                              ((eq (getf data :status) ':error)
+                                               ':failed)
+                                              (t
+                                               ':completed))))
+                           (when job
+                             (setf (gethash job jobs) tool))
+                           (native-transcript--result tool record status)
+                           (unless prior tool)))
+                        (:notice
+                         (if (equal (getf data :name) "job-completion")
+                             (native-transcript--completion record jobs)
+                             (native-transcript--entry record)))
                         (otherwise
                          (native-transcript--entry record)))
           when entry collect entry into entries

@@ -84,13 +84,14 @@ The output that follows is labelled with this command.")
 (defun json->data (value)
   "Return the decoded JSON VALUE as plain Lisp data.
 
-Objects become association lists of string keys in the written order.
-Arrays become lists, and false becomes :FALSE. Null is :NULL. Strings,
-numbers and T are returned as they are."
+Return an association list for an object and a list for an array.
+Represent false as :FALSE and null as :NULL."
   (cond
     ((autolith::json-object-p value)
      (loop for key being the hash-keys of value using (hash-value member)
            collect (cons key (json->data member))))
+    ((null value)
+     ':null)
     ((autolith::json-false-p value)
      ':false)
     ((stringp value)
@@ -116,7 +117,7 @@ numbers and T are returned as they are."
                     (if (and id (autolith::rule-name-p id)
                              (= (hash-table-count decoded) (if present-p 2 1))
                              (or (not present-p) (autolith::json-object-p parameters)))
-                        (values (json->data parameters) id)
+                        (values (when present-p (json->data parameters)) id)
                         (json->data decoded))))
                 (list (cons "arguments" (princ-to-string source)))))
         (error () (list (cons "arguments" (princ-to-string source)))))

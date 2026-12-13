@@ -556,11 +556,17 @@ not be changed by the exercise."
                                                   (sidebar--home-p workbench (workbench-channel workbench))
                                                   (not (find channel (sidebar-entries workbench) :test #'equal
                                                              :key                                      (lambda (row) (getf row :id))))))))
-    (exercise-expect "the catalogue entry and saved history of the child are gone"
-                     (let* ((configuration (world-configuration world))
-                            (identity      (autolith::conversation-pathname-for-id configuration child)))
-                       (and (not (autolith::world-channel-find (autolith::world-load configuration) child))
-                            (null (autolith::conversation-storage-active-pathname identity)))))
+    (let* ((configuration (world-configuration world))
+           (identity      (autolith::conversation-pathname-for-id configuration child)))
+      (exercise-expect "the child is gone from the catalogue"
+                       (exercise-live--until workbench
+                                             (lambda ()
+                                               (not (autolith::world-channel-find
+                                                     (autolith::world-load configuration) child)))))
+      (exercise-expect "the saved history of the child is gone"
+                       (exercise-live--until workbench
+                                             (lambda ()
+                                               (null (autolith::conversation-storage-active-pathname identity))))))
     (workbench-delete-channel workbench (workbench-channel workbench))
     (exercise-expect "the inbox cannot be deleted"
                      (and (equal (workbench-notice workbench) "the inbox cannot be deleted")
@@ -832,9 +838,11 @@ not be changed by the exercise."
                                     (exercise-live--entries workbench 'notice-entry)))
              (exercise-live--picture workbench "live-cache-miss")
              (let ((tool (first (exercise-live--entries workbench 'tool-entry))))
-               (exercise-expect "the tool call contains the output of the command"
+               (exercise-expect "the shell call includes the command and the output stream"
                                 (and tool
-                                     (search "hello from the mock" (princ-to-string (tool-entry-output tool)))))
+                                     (equal "echo hello from the mock" (entries--argument tool "command"))
+                                     (search "hello from the mock" (tool-entry-output tool))
+                                     (getf (tool-entry-details tool) :output-streams)))
                (when tool
                  (setf (entry-expanded-p tool) t)
                  (workbench-redraw workbench)

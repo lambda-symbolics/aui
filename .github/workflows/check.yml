@@ -11,7 +11,7 @@ concurrency:
 
 env:
   # Autolith v0.76.0 predates the native channel service.
-  AUTOLITH_SOURCE_REF: c10110f9f305c16437a784b24fe4e8653f94297c
+  AUTOLITH_SOURCE_REF: 5207936f48d9d55ec9f89ed695f67d331abff08f
 
 jobs:
   macos:

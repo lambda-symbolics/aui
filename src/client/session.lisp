@@ -471,16 +471,16 @@ Requests that wait do not delay other requests."
                       (values ':ok (session--call session ':interrupt-turn (list :turn-token turn-token))))))
   nil)
 
-(-> session-answer (session list keyword &key (:value (or null string))) null)
-(defun session-answer (session approval action &key value)
-  "Send ACTION for the displayed APPROVAL revision. Pass VALUE for :CHOOSE."
+(-> session-answer (session list keyword &key (:value t)) null)
+(defun session-answer (session interaction action &key (value ':null))
+  "Send ACTION and its native VALUE for the displayed revision of INTERACTION."
   (session--spawn session ':answer
                   (lambda ()
                     (values ':ok (session--call session ':answer-interaction
-                                                (list :interaction-id (getf approval :id)
-                                                      :revision       (getf approval :revision)
+                                                (list :interaction-id (getf interaction :id)
+                                                      :revision       (getf interaction :revision)
                                                       :action         action
-                                                      :value          (or value ':null))))))
+                                                      :value          value)))))
   nil)
 
 (-> session--set-setting (session string t) list)
@@ -504,10 +504,17 @@ Requests that wait do not delay other requests."
 (defun session--portable-value (value)
   "Convert a native result to the object and array forms used by the views."
   (cond
-    ((and (listp value) (eq (first value) ':object))
-     (cons ':object (loop for (key item) in (rest value) append (list key (session--portable-value item)))))
-    ((and (listp value) (eq (first value) ':array))
-     (cons ':array (mapcar #'session--portable-value (rest value))))
+    ((stringp value)
+     value)
+    ((hash-table-p value)
+     (cons ':object (loop for key being the hash-keys of value using (hash-value item)
+                          collect key collect (session--portable-value (or item ':null)))))
+    ((vectorp value)
+     (cons ':array (loop for item across value collect (session--portable-value (or item ':null)))))
+    ((autolith::json-false-p value)
+     ':false)
+    ((member value '(:false :null))
+     value)
     ((and (consp value) (evenp (length value))
           (loop for (key) on value by #'cddr always (keywordp key)))
      (cons ':object (loop for (key item) on value by #'cddr

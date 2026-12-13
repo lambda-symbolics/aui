@@ -34,14 +34,44 @@
 (fiveam:test paging-in-a-call-joins-its-nested-arguments-to-the-result
   (let* ((result '(:id "r" :order (3 0) :kind :tool-result
                    :data (:call-id ("scope" "c") :name "procedure.run" :status :error :text "failed")))
-         (call   '(:id "t" :order (2 0) :kind :tool-call
-                   :data (:call-id ("scope" "c") :name "procedure.run"
-                          :arguments (:object ("id" "build") ("arguments" (:object ("targets" (:array "app" "lib"))))))))
-         (rows   (native-transcript--merge (list result) (list call)))
+         (params (autolith::json-object "targets" (vector "app" nil (autolith::json-false))))
+         (args   (autolith::json-object "id" "build" "arguments" params))
+         (call   (list :id "t" :order '(2 0) :kind ':tool-call
+                       :data (list :call-id '("scope" "c") :name "procedure.run" :arguments args)))
+         (page   (let ((autolith::*world-frame-keywords* (autolith::world-mux--wire-table)))
+                   (getf (rest (autolith::world-frame-decode
+                                (autolith::world-frame-encode (list :reply :result (list call))))) :result)))
+         (rows   (native-transcript--merge (list result) page))
          (items  (native-transcript-entries rows))
          (entry  (first items)))
     (fiveam:is (= 1 (length items)))
     (fiveam:is (equal "build" (tool-entry-procedure-name entry)))
-    (fiveam:is (equal '(("targets" "app" "lib")) (tool-entry-arguments entry)))
+    (fiveam:is (equal '(("targets" "app" :null :false)) (tool-entry-arguments entry)))
     (fiveam:is (eq ':failed (tool-entry-status entry)))
     (fiveam:is (equal "failed" (tool-entry-output entry)))))
+
+(fiveam:test shell-completion-joins-the-handoff-when-it-enters-the-page
+  (let* ((handoff '(:id "r" :kind :tool-result :data (:call-id "c" :job-id "j" :name "shell.run" :status :ok)))
+         (finish  '(:id "f" :kind :notice
+                    :data (:name "job-completion" :label "shell.run" :job-id "j" :status "failure" :text "exit 2"
+                           :details (:output-streams ((:stream :stdout :head "a" :tail "b" :omitted-bytes 42)
+                                                      (:stream :stderr :head "err" :tail "" :omitted-bytes 0))))))
+         (notice  (first (native-transcript-entries (list finish))))
+         (entries (native-transcript-entries (list handoff finish)))
+         (tool    (first entries))
+         (streams (getf (tool-entry-details tool) :output-streams)))
+    (fiveam:is (eq ':running (tool-entry-status (first (native-transcript-entries (list handoff))))))
+    (fiveam:is (= 1 (length entries)))
+    (fiveam:is (eq ':failed (tool-entry-status tool)))
+    (fiveam:is (equal (notice-entry-shell-details notice) (tool-entry-details tool)))
+    (fiveam:is (equal '(:stdout :stderr) (mapcar (lambda (item) (getf item :stream)) streams)))
+    (fiveam:is (= 42 (getf (first streams) :omitted-bytes)))))
+
+(fiveam:test tool-results-include-the-public-details-and-text
+  (loop for (name status details) in '(("shell.run" :ok (:output-streams ((:stream :combined :head "a" :tail "b" :omitted-bytes 1))))
+                                       ("resource.edit" :ok (:resource-edit (:delimiter-warning-p t)))
+                                       ("lisp.eval" :error (:evaluation (:backtrace "frame"))))
+        for data = (list :call-id "c" :name name :status status :text "result" :details details)
+        for entry = (first (native-transcript-entries (list (list :id "r" :kind ':tool-result :data data))))
+        do (fiveam:is (equal details (tool-entry-details entry)))
+           (fiveam:is (equal "result" (tool-entry-output entry)))))

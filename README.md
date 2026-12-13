@@ -7,7 +7,7 @@ channels in a native window on Linux, macOS or NetBSD.
 
 ## Install
 
-You need Autolith with the [native channel service](https://github.com/lambda-symbolics/autolith/blob/c10110f9f305c16437a784b24fe4e8653f94297c/docs/client-protocol.org),
+You need Autolith with the [native channel protocol](https://github.com/lambda-symbolics/autolith/blob/5207936f48d9d55ec9f89ed695f67d331abff08f/docs/client-protocol.org) from commit `5207936f`,
 FLTK 1.4 and a C++17 compiler. Use a current checkout of Lightfast with
 `on-input` and the character-indexed text operations. Autolith v0.76.0 and
 earlier releases predate the native service.
@@ -18,13 +18,13 @@ earlier releases predate the native service.
 | Arch | `pacman -S fltk` |
 | NetBSD | from pkgsrc: `x11/fltk`, `devel/gmake`, `shells/bash`, `devel/pkgconf` |
 
-Install the [Autolith build prerequisites](https://github.com/lambda-symbolics/autolith/blob/c10110f9f305c16437a784b24fe4e8653f94297c/docs/clanker-guide.org#source-checkout)
+Install the [Autolith build prerequisites](https://github.com/lambda-symbolics/autolith/blob/5207936f48d9d55ec9f89ed695f67d331abff08f/docs/clanker-guide.org#source-checkout)
 before you build from source.
 
 ```sh
 git clone https://github.com/lambda-symbolics/autolith.git
 cd autolith
-git checkout c10110f9f305c16437a784b24fe4e8653f94297c
+git checkout 5207936f48d9d55ec9f89ed695f67d331abff08f
 script/bootstrap
 export AUI_AUTOLITH_ROOT=$PWD
 bin/autolith auth        # sign in to a model provider (once)

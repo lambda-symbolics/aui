@@ -58,3 +58,13 @@
                                                                   :message             "connection lost"
                                                                   :possibly-executed-p sent-p))))
      (fiveam:is (equal '(:unknown :condition) (mapcar #'result-event-outcome (ui-queue-drain queue)))))))
+
+(fiveam:test operation-results-distinguish-native-fields-from-json-members
+  (let* ((items (vector nil (autolith::json-false) "value" #() (autolith::json-object)))
+         (data  (list :input-schema (autolith::json-object "Mixed-Case" items) :active-p nil :result ':false))
+         (view  (session--portable-value data)))
+    (fiveam:is (equal '(:array :null :false "value" (:array) (:object))
+                      (portable-get (portable-get view "inputSchema") "Mixed-Case")))
+    (fiveam:is (null (portable-get view "active" t)))
+    (fiveam:is (eq ':false (portable-get view "result")))
+    (fiveam:is (eq ':null (session--portable-value ':null)))))

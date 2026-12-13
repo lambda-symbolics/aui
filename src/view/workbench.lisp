@@ -813,7 +813,7 @@ composer until the agent takes it up."
   (let ((session  (workbench-session workbench))
         (approval (workbench-approval workbench)))
     (when (and session approval (member option (getf approval :options)))
-      (session-answer session approval (or (getf option :action) ':choose) :value (getf option :value))))
+      (session-answer session approval (or (getf option :action) ':choose) :value (getf option :value ':null))))
   nil)
 
 (-> workbench-invoke (workbench string string &key (:provider (or null string))) null)
