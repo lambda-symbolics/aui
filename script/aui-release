@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Launch the AUI executable in an installed Unix release.
+
+set -euo pipefail
+path=${BASH_SOURCE[0]}
+while [[ -L "$path" ]]; do
+  directory=$(CDPATH= cd -P "$(dirname "$path")" && pwd)
+  path=$(readlink "$path")
+  [[ $path == /* ]] || path=$directory/$path
+done
+root=$(CDPATH= cd -P "$(dirname "$path")/.." && pwd)
+export AUI_RELEASE_ROOT=$root
+case $(uname -s) in
+  Darwin) library=liblightfast.dylib ;;
+  *) library=liblightfast.so ;;
+esac
+export LIGHTFAST_LIBRARY=$root/lib/aui/$library
+exec "$root/libexec/aui/aui" "$@"

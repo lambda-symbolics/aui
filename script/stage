@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Build and stage the AUI part of a Unix Autolith release.
+
+set -euo pipefail
+root=$(CDPATH= cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+if [[ $# != 1 || $1 == --help ]]; then
+  echo "Usage: AUI_AUTOLITH_ROOT=SOURCE AUI_LIGHTFAST_ROOT=SOURCE AUI_LIGHTFAST_REF=COMMIT script/stage DESTINATION"
+  [[ ${1:-} == --help ]] && exit 0
+  exit 64
+fi
+: "${AUI_AUTOLITH_ROOT:?Set AUI_AUTOLITH_ROOT to the exact Autolith source checkout.}"
+: "${AUI_LIGHTFAST_ROOT:?Set AUI_LIGHTFAST_ROOT to the pinned Lightfast checkout.}"
+: "${AUI_LIGHTFAST_REF:?Set AUI_LIGHTFAST_REF to the full Lightfast commit.}"
+case $(uname -s) in
+  Linux) library=liblightfast.so ;;
+  Darwin) library=liblightfast.dylib ;;
+  *) echo "AUI release staging supports Linux and macOS." >&2; exit 64 ;;
+esac
+AUI_AUTOLITH_ROOT=$(CDPATH= cd -P "$AUI_AUTOLITH_ROOT" && pwd)
+AUI_LIGHTFAST_ROOT=$(CDPATH= cd -P "$AUI_LIGHTFAST_ROOT" && pwd)
+export AUI_AUTOLITH_ROOT AUI_LIGHTFAST_ROOT
+lightfast_commit=$(git -C "$AUI_LIGHTFAST_ROOT" rev-parse HEAD)
+if [[ ${#AUI_LIGHTFAST_REF} != 40 || $lightfast_commit != "$AUI_LIGHTFAST_REF" ]]; then
+  echo "The Lightfast checkout does not match AUI_LIGHTFAST_REF." >&2
+  exit 64
+fi
+if [[ -n $(git -C "$AUI_LIGHTFAST_ROOT" status --porcelain --untracked-files=normal) ]]; then
+  echo "The pinned Lightfast checkout has local changes." >&2
+  exit 64
+fi
+autolith_commit=$(git -C "$AUI_AUTOLITH_ROOT" rev-parse HEAD)
+aui_commit=$(git -C "$root" rev-parse HEAD)
+unset AUI_RELEASE_ROOT LIGHTFAST_LIBRARY COLORLISP_NATIVE_LIBRARY
+"$root/script/build"
+# shellcheck source=autolith.sh
+source "$root/script/autolith.sh"
+sbcl_version=$("${autolith_sbcl:-sbcl}" --version)
+native_target=$("${CXX:-c++}" -dumpmachine)
+compiler_version=$("${CXX:-c++}" --version)
+compiler_version=${compiler_version%%$'\n'*}
+case $(uname -s) in
+  Linux)
+    build_os=$(. /etc/os-release; printf '%s %s' "$ID" "${VERSION_ID:-rolling}")
+    build_libc=$(getconf GNU_LIBC_VERSION 2>/dev/null || true)
+    if [[ -z "$build_libc" ]]; then
+      build_libc=$(ldd --version 2>&1 || true)
+      build_libc=${build_libc%%$'\n'*}
+    fi
+    ;;
+  Darwin)
+    build_os="macOS $(sw_vers -productVersion)"
+    build_libc=libSystem
+    ;;
+esac
+mkdir -p "$1"
+destination=$(CDPATH= cd -P "$1" && pwd)
+mkdir -p "$destination/bin" "$destination/libexec/aui" "$destination/lib/aui" "$destination/share/aui/assets"
+cp "$root/script/aui-release" "$destination/bin/aui"
+cp "$root/build/aui" "$destination/libexec/aui/aui"
+chmod 755 "$destination/bin/aui" "$destination/libexec/aui/aui"
+cp "$AUI_LIGHTFAST_ROOT/build/$library" "$destination/lib/aui/$library"
+cp -R "$root/assets/fonts" "$destination/share/aui/assets/"
+cp "$root/assets/mascot.png" "$root/assets/icon.png" "$destination/share/aui/assets/"
+cp "$root/LICENSE.lisp" "$destination/share/aui/"
+printf 'format=1\naui=%s\nautolith=%s\nlightfast=%s\nsbcl=%s\nsystem=%s\narchitecture=%s\nnative_target=%s\ncompiler=%s\nbuild_os=%s\nbuild_libc=%s\n' \
+  "$aui_commit" "$autolith_commit" "$lightfast_commit" "$sbcl_version" "$(uname -s)" "$(uname -m)" \
+  "$native_target" "$compiler_version" "$build_os" "$build_libc" > "$destination/share/aui/BUILD"
+(
+  cd "$destination"
+  printf '%s\n' bin/aui libexec/aui/aui "lib/aui/$library" share/aui/BUILD share/aui/LICENSE.lisp share/aui/manifest
+  find share/aui/assets -type f -print
+) | LC_ALL=C sort -u > "$destination/share/aui/manifest"
+echo "Staged AUI in $destination"

@@ -40,6 +40,8 @@ In your shell profile, put the `bin` directory of the Autolith checkout and
 you can also open Autolith from `~/Applications`. Allow time for a rebuild
 the first time you run `aui` after an update.
 
+For release builds, follow [Stage a Unix release](docs/packaging.md).
+
 ## Run
 
 ```sh

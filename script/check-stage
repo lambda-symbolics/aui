@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Check an assembled Unix release with private application data.
+
+set -euo pipefail
+if [[ $# != 2 ]]; then
+  echo "Usage: script/check-stage RELEASE SCREENSHOT-DIRECTORY" >&2
+  exit 64
+fi
+: "${AUI_STAGE_PROBE:?Build the probe with script/check-stage.lisp first.}"
+release=$(CDPATH= cd -P "$1" && pwd)
+mkdir -p "$2"
+shots=$(CDPATH= cd -P "$2" && pwd)
+world=$(mktemp -d "${TMPDIR:-/tmp}/aui-stage.XXXXXX")
+cleanup() {
+  "$release/bin/autolith" stop >/dev/null 2>&1 || true
+  rm -rf "$world"
+}
+export XDG_DATA_HOME=$world/data XDG_STATE_HOME=$world/state XDG_CONFIG_HOME=$world/config XDG_CACHE_HOME=$world/cache
+export CODEX_HOME=$world/no-codex GROK_HOME=$world/no-grok
+unset AUI_RELEASE_ROOT AUI_AUTOLITH_ROOT AUTOLITH_SOURCE_ROOT AUI_LIGHTFAST_ROOT LIGHTFAST_LIBRARY COLORLISP_NATIVE_LIBRARY
+trap cleanup EXIT
+while IFS= read -r file; do
+  case /$file/ in
+    *'//'*|*'/../'*|*'/./'*) echo "Invalid AUI manifest path: $file" >&2; exit 1 ;;
+  esac
+  case $file in
+    bin/aui|libexec/aui/aui|lib/aui/liblightfast.so|lib/aui/liblightfast.dylib|share/aui/BUILD|share/aui/manifest|share/aui/LICENSE.lisp|share/aui/assets/*) ;;
+    *) echo "Unexpected AUI manifest path: $file" >&2; exit 1 ;;
+  esac
+  test -s "$release/$file"
+done < "$release/share/aui/manifest"
+env -u DISPLAY -u WAYLAND_DISPLAY "$release/bin/aui" --help > "$shots/help.txt"
+env -u DISPLAY -u WAYLAND_DISPLAY "$release/bin/aui" --version > "$shots/version.txt"
+case $(uname -s) in
+  Darwin) library=liblightfast.dylib ;;
+  *) library=liblightfast.so ;;
+esac
+env AUI_RELEASE_ROOT="$release" LIGHTFAST_LIBRARY="$release/lib/aui/$library" "$AUI_STAGE_PROBE"
+"$release/bin/aui" --demo --size 1200x800 --shot "$shots/demo.png"
+"$release/bin/aui" --demo --view welcome --size 1200x800 --shot "$shots/welcome.png"
+"$release/bin/autolith" client -- "$release/bin/aui" --client --size 1200x800 --shot "$shots/client.png" --shot-after 8
+for picture in demo welcome client; do test -s "$shots/$picture.png"; done
+echo "The staged AUI checks passed."
