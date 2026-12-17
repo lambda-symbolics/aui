@@ -328,6 +328,50 @@
                          (and first last
                               (< (region-y first) (region-y last))
                               (<= (+ (region-x last) (region-width last)) (stage-width stage)))))
+      ;; Read a full approval entry with fixed choice rows at both window sizes.
+      (setf (getf (workbench-approval workbench) :entry)
+            (format nil "~{~A~%~}" (loop for index below 180 collect (format nil "line ~D: inspect this command" index))))
+      (dolist (size '((1200 . 800) (520 . 420)))
+        (lightfast:set-size-range (workbench-window workbench)
+                                  :min-width 520 :min-height 420 :max-width 1200 :max-height 800)
+        (lightfast:resize-widget (workbench-window workbench)
+                                :width (first size) :height (rest size))
+        (stage-resize stage (first size) (rest size))
+        (setf (workbench-approval-scroll workbench) 0)
+        (exercise--draw workbench)
+        (let* ((entry-region  (exercise--region workbench ':approval-entry))
+               (choice-region (exercise--region workbench '(:approval nil "deny")))
+               (choice-y      (region-y choice-region)))
+          (stage--pointer stage ':wheel
+                          (lightfast:make-pointer-event :x (+ (region-x entry-region) 4)
+                                                        :y (+ (region-y entry-region) 4) :dy 3))
+          (exercise-expect "turning the wheel scrolls the full approval entry"
+                           (plusp (workbench-approval-scroll workbench)))
+          (window--stage-key workbench (make-key-event :code #xff57))
+          (exercise-expect "End reaches the end of the approval entry"
+                           (= (workbench-approval-scroll workbench)
+                              (workbench-approval-scroll-limit workbench)))
+          (exercise--draw workbench)
+          (exercise-expect "approval choices are accessible while reading the entry"
+                           (and (= choice-y (region-y (exercise--region workbench '(:approval nil "deny"))))
+                                (>= (region-y (exercise--region workbench ':approval-card)) *header-height*)
+                                (<= (+ choice-y (region-height choice-region)) (stage-height stage))
+                                (= (lightfast:widget-width (workbench-window workbench)) (first size))
+                                (= (lightfast:widget-height (workbench-window workbench)) (rest size))))
+          (let ((activity (getf (window--layout workbench (first size) (rest size)) :activity)))
+            (exercise-expect "the activity list fits between the header and approval"
+                             (or (zerop (fourth activity))
+                                 (and (>= (second activity) *header-height*)
+                                      (<= (+ (second activity) (fourth activity))
+                                          (region-y (exercise--region workbench ':approval-card)))))))
+          (alexandria:when-let ((directory (uiop:getenvp "AUI_EXERCISE_SHOTS")))
+            (save-window-picture (workbench-window workbench)
+                                 (namestring (merge-pathnames (format nil "approval-~D.png" (first size))
+                                                              (uiop:ensure-directory-pathname directory)))))
+          (window--stage-key workbench (make-key-event :code #xff50))
+          (exercise-expect "Home returns to the start of the approval entry"
+                           (zerop (workbench-approval-scroll workbench)))))
+      (lightfast:resize-widget (workbench-window workbench) :width 1200 :height 800)
       (stage-resize stage 1200 800)
       (setf (workbench-approval workbench) nil)
       ;; Pair an opening paren, then complete a command inside the pair.

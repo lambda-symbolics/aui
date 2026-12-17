@@ -377,6 +377,8 @@ Context counts estimated by Autolith start with a tilde."
   "Return the label of the button for the approval OPTION."
   (let ((value (getf option :value)))
     (cond
+      ((getf option :name)
+       (getf option :name))
       ((equal value "once")
        "Allow once")
       ((equal value "always")
@@ -402,60 +404,98 @@ Context counts estimated by Autolith start with a tilde."
       (concatenate 'string (string (char-upcase (char text 0))) (subseq text 1))
       text))
 
-(-> approval-height (workbench integer) integer)
-(defun approval-height (workbench width)
+(-> approval-scroll-by (workbench integer) null)
+(defun approval-scroll-by (workbench delta)
+  "Scroll the approval entry by DELTA pixels within the visible bounds."
+  (setf (workbench-approval-scroll workbench)
+        (max 0 (min (workbench-approval-scroll-limit workbench)
+                    (+ (workbench-approval-scroll workbench) delta))))
+  (workbench-redraw workbench)
+  nil)
+
+(-> approval--row-height (workbench integer) integer)
+(defun approval--row-height (workbench height)
+  "Return the choice row height that fits HEIGHT with a readable entry viewport."
+  (min *approval-row-height*
+       (max 20 (floor (- height 28 12 10 8 *shadow-offset* 10 24)
+                      (max 1 (length (getf (workbench-approval workbench) :options)))))))
+
+(-> approval-height (workbench integer &key (:most integer)) integer)
+(defun approval-height (workbench width &key (most 100000))
   "Return the height of the approval card at WIDTH, or zero if there is no request for approval."
   (let ((approval (workbench-approval workbench)))
     (if (null approval)
         0
-        (let ((entry (make-paragraph (list (make-span (or (getf approval :entry) "") nil))
-                                     :style (text-style ':code) :wrap ':anywhere)))
-          (+ 28 12
-             (min 120 (paragraph-layout entry (- width 44)))
-             10
-             (* *approval-row-height* (length (getf approval :options)))
-             8 *shadow-offset* 10)))))
+        (let* ((entry (make-paragraph (list (make-span (or (getf approval :entry) "") nil))
+                                     :style (text-style ':code) :wrap ':anywhere))
+               (fixed (+ 28 12 10
+                         (* (approval--row-height workbench most) (length (getf approval :options)))
+                         8 *shadow-offset* 10)))
+          (+ fixed (max 24 (min 120 (- most fixed)
+                                (paragraph-layout entry (max 1 (- width 44))))))))))
 
 (-> approval-paint (workbench stage &key (:x integer) (:y integer) (:width integer) (:height integer)) null)
 (defun approval-paint (workbench stage &key x y width height)
   "Draw the request and its numbered choices on a paper approval card."
-  (let* ((approval (workbench-approval workbench))
-         (options  (getf approval :options))
-         (box-h    (- height *shadow-offset* 10))
-         (bar      (paint-window-frame x y :width width :height box-h
-                                        :title (or (getf approval :title) "Approval")))
-         (entry    (make-paragraph (list (make-span (or (getf approval :entry) "") nil))
-                                   :style (text-style ':code) :wrap ':anywhere))
-         (rows-y   (- (+ y box-h) 8 (* *approval-row-height* (length options))))
-         (label-w  (loop for option in options
-                         maximize (text-width (approval--label option) (text-style ':label-bold))))
-         (detail-x (+ x 14 30 label-w 22))
+  (let* ((approval   (workbench-approval workbench))
+         (options    (getf approval :options))
+         (box-h      (- height *shadow-offset* 10))
+         (bar        (paint-window-frame x y :width width :height box-h
+                                          :title (or (getf approval :title) "Approval")))
+         (entry      (make-paragraph (list (make-span (or (getf approval :entry) "") nil))
+                                     :style (text-style ':code) :wrap ':anywhere))
+         (row-height (approval--row-height workbench height))
+         (rows-y     (- (+ y box-h) 8 (* row-height (length options))))
+         (label-w    (loop for option in options
+                           maximize (text-width (approval--label option) (text-style ':label-bold))))
+         (detail-x   (+ x 14 30 label-w 22))
          ;; Only draw the descriptions if there is room for them. The
          ;; descriptions are also the tooltips of the choices.
-         (detail-p (> (- (+ x width) detail-x 14) 220)))
-    (paragraph-layout entry (- width 44))
-    (stage-region stage ':approval-card :x x :y y :width width :height box-h :cursor ':default)
-    (with-clip ((+ x 14) (+ y bar 12) (- width 28) (max 0 (- rows-y y bar 20)))
-      (paragraph-paint entry (+ x 22) (+ y bar 12)))
+         (detail-p   (> (- (+ x width) detail-x 14) 220)))
+    (let* ((entry-height (paragraph-layout entry (max 1 (- width 44))))
+           (viewport     (max 1 (- rows-y y bar 20)))
+           (limit        (max 0 (- entry-height viewport))))
+      (setf (workbench-approval-scroll-limit workbench) limit
+            (workbench-approval-viewport-height workbench) viewport
+            (workbench-approval-scroll workbench)
+            (min limit (workbench-approval-scroll workbench)))
+      (stage-region stage ':approval-card :x x :y y :width width :height box-h :cursor ':default)
+      (stage-region stage ':approval-entry
+                    :x (+ x 14) :y (+ y bar 12) :width (- width 28) :height viewport
+                    :wheel   (lambda (dy dx)
+                               (declare (ignore dx))
+                               (approval-scroll-by workbench (* dy 36)))
+                    :tooltip "Scroll to read the full entry (Page Up / Page Down, Home / End)")
+      (with-clip ((+ x 14) (+ y bar 12) (- width 28) viewport)
+        (paragraph-paint entry (+ x 22) (- (+ y bar 12) (workbench-approval-scroll workbench))))
+      (when (plusp limit)
+        (let* ((thumb (max 8 (floor (* viewport viewport) entry-height)))
+               (top   (+ y bar 12 (floor (* (workbench-approval-scroll workbench)
+                                            (- viewport thumb)) limit))))
+          (paint-line (- (+ x width) 17) (+ y bar 12)
+                      :y2 (+ y bar 12 viewport))
+          (paint-fill (- (+ x width) 19) top :width 5 :height thumb))))
     (approval--paint-choices workbench stage options
-                             :x        x
-                             :y        rows-y
-                             :width    width
-                             :label-w  label-w
-                             :detail-x (and detail-p detail-x)))
+                             :x          x
+                             :y          rows-y
+                             :width      width
+                             :row-height row-height
+                             :label-w    label-w
+                             :detail-x   (and detail-p detail-x)))
   nil)
 
 (-> approval--paint-choices
     (workbench stage list
-               &key (:x integer) (:y integer) (:width integer) (:label-w integer) (:detail-x (or null integer)))
+               &key (:x integer) (:y integer) (:width integer) (:label-w integer)
+               (:row-height integer) (:detail-x (or null integer)))
     null)
-(defun approval--paint-choices (workbench stage options &key x y width label-w detail-x)
+(defun approval--paint-choices (workbench stage options &key x y width label-w row-height detail-x)
   "Draw the choices OPTIONS of the approval card, one in each row from Y down. Each row contains the number, the label in a column of the width LABEL-W, and the description at DETAIL-X. If DETAIL-X is NIL, the descriptions are left out."
   (let ((bold (text-style ':label-bold))
         (meta (text-style ':meta)))
     (loop for option in options
           for index from 0
-          for top from y by *approval-row-height*
+          for top from y by row-height
           do (let* ((choice (getf option :value))
                     (region (list ':approval (getf option :action) choice))
                     (deny-p (equal choice "deny"))
@@ -465,30 +505,30 @@ Context counts estimated by Autolith start with a tilde."
                                        :x      (+ x 14)
                                        :y      top
                                        :width  22
-                                       :height *approval-row-height*
+                                       :height row-height
                                        :align  ':center)
                         (paint-text-in (approval--label option) bold
                                        :x      (+ x 14 30)
                                        :y      top
                                        :width  label-w
-                                       :height *approval-row-height*
+                                       :height row-height
                                        :color  (and deny-p *red*))
                         (when detail-x
                           (paint-text-in (approval--sentence (or (getf option :description) "")) meta
                                          :x      detail-x
                                          :y      top
                                          :width  (max 0 (- (+ x width) detail-x 14))
-                                         :height *approval-row-height*))))
+                                         :height row-height))))
                  (if hot-p
-                     (with-inversion ((+ x 3) top (- width 6) *approval-row-height*)
+                    (with-inversion ((+ x 3) top (- width 6) row-height)
                        (content))
-                     (content)))
+                    (content)))
                (let ((choice option))
                  (stage-region stage region
                                :x       (+ x 3)
                                :y       top
                                :width   (- width 6)
-                               :height  *approval-row-height*
+                               :height  row-height
                                :action  (lambda () (workbench-answer workbench choice))
                                :tooltip (getf choice :description))))))
   nil)

@@ -97,6 +97,21 @@
     :accessor      workbench-approval
     :type          list
     :documentation "The approval that waits for an answer, as a property list of :ID, :KIND, :TITLE, :ENTRY and :OPTIONS, or NIL.")
+   (approval-scroll
+    :initform      0
+    :accessor      workbench-approval-scroll
+    :type          integer
+    :documentation "The vertical offset of the approval entry in pixels.")
+   (approval-scroll-limit
+    :initform      0
+    :accessor      workbench-approval-scroll-limit
+    :type          integer
+    :documentation "The maximum vertical offset of the approval entry.")
+   (approval-viewport-height
+    :initform      120
+    :accessor      workbench-approval-viewport-height
+    :type          integer
+    :documentation "The visible height of the approval entry in pixels.")
    (pending
     :initform      nil
     :accessor      workbench-pending
@@ -929,6 +944,10 @@ composer until the agent takes it up."
          (content    (getf descriptor :content))
          (actions    (getf descriptor :actions))
          (cancel     (find ':cancel actions :key (lambda (item) (getf item :id)))))
+    (unless (and (equal (getf descriptor :id) (getf (workbench-approval workbench) :id))
+                 (eql (getf descriptor :revision) (getf (workbench-approval workbench) :revision)))
+      (setf (workbench-approval-scroll workbench) 0
+            (workbench-approval-scroll-limit workbench) 0))
     (setf (workbench-approval workbench)
           (when descriptor
             (list :id       (getf descriptor :id)

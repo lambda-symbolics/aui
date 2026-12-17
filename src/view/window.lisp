@@ -66,15 +66,20 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
          (composer-y (- height *status-height* 6 composer-h 2))
          (notice-h   (if (or (workbench-notice workbench) (workbench-update-notice workbench)) 26 0))
          (pending-h  (pending-height workbench))
-         (approval-h (approval-height workbench column))
+         (approval-h (approval-height workbench column
+                                      :most (- composer-y notice-h pending-h *header-height* 18)))
          (below      (+ notice-h pending-h approval-h))
          ;; Limit the height of the activity list. Beside the conversation,
          ;; the limit is half of the height under the header. Stacked, the
          ;; limit is a few rows above the composer.
          (activity-h (if side-p
                          (activity-height workbench :most (max 0 (floor (- height *header-height* 20) 2)))
-                         (activity-height workbench :most (+ *activity-heading-height*
-                                                             (* 4 *activity-row-height*)))))
+                         (let ((available (max 0 (- composer-y 10 below *header-height*))))
+                           (if (< available (+ *activity-heading-height* *activity-row-height*))
+                               0
+                               (activity-height workbench
+                                                :most (min available (+ *activity-heading-height*
+                                                                        (* 4 *activity-row-height*))))))))
          (console-y  (+ *header-height* 8 activity-h))
          (top        (if side-p 0 *header-height*))
          (stack-top  (- composer-y 10 below (if side-p 0 activity-h))))
@@ -343,6 +348,21 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
          (setf (workbench-sidebar-scroll workbench)
                (max 0 (+ (workbench-sidebar-scroll workbench) (if (eq key ':page-up) (- page) page)))))
        (workbench-redraw workbench)
+       t)
+      ((and (workbench-approval workbench)
+            (not (window-drawer-p workbench))
+            (member key '(:page-up :page-down :home :end)))
+       (approval-scroll-by
+        workbench
+        (case key
+          (:home
+           (- (workbench-approval-scroll workbench)))
+          (:end
+           (workbench-approval-scroll-limit workbench))
+          (:page-up
+           (- (max 1 (- (workbench-approval-viewport-height workbench) 20))))
+          (:page-down
+           (max 1 (- (workbench-approval-viewport-height workbench) 20)))))
        t)
       ((eq key ':page-up)
        (document-scroll-by (workbench-document workbench)
