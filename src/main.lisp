@@ -175,6 +175,7 @@
 (defun save-image (pathname)
   "Save AUI as an executable at PATHNAME. Pass all runtime arguments to AUI."
   (ensure-directories-exist pathname)
+  (highlight-prepare-image)
   (sb-ext:save-lisp-and-die pathname
                             :toplevel             #'image-toplevel
                             :executable           t

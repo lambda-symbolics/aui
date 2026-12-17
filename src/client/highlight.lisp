@@ -11,6 +11,14 @@
     (installation-adopt))
   nil)
 
+(-> highlight-prepare-image () null)
+(defun highlight-prepare-image ()
+  "Cache the queries of every registered language for the saved image."
+  (dolist (name (colorlisp:language-names))
+    (dolist (layer (colorlisp::language--layers (colorlisp:language-find name)))
+      (colorlisp::colorlisp--query-source (second layer))))
+  nil)
+
 (defparameter *lisp-languages* '("lisp" "common-lisp" "cl" "elisp" "emacs-lisp" "scheme" "clojure")
   "The code fence names of the languages written in parentheses.")
 
