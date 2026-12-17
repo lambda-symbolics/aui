@@ -113,7 +113,8 @@ It is read and written under the lock.")
   "Close SESSION to further work and wake the worker. Return T if SESSION was open before this call."
   (bordeaux-threads:with-lock-held ((session--lock session))
     (unless (session--closed-p session)
-      (setf (session--closed-p session) t)
+      (setf (session--closed-p session) t
+            (session--requests session) nil)
       (bordeaux-threads:condition-notify (session--condition session))
       t)))
 
@@ -125,6 +126,29 @@ It is read and written under the lock.")
                         :channel    (session-identifier session)
                         :generation (session-generation session)
                         initargs)))
+
+(-> session--complete-interaction (session-subscription list) list)
+(defun session--complete-interaction (subscription descriptor)
+  "Read complete approval text and fields. Discard a superseded revision."
+  (if (and (eq (getf descriptor :kind) ':approval) (getf descriptor :detail-available-p))
+      (handler-case
+          (let ((copy    (copy-list descriptor))
+                (content (copy-list (getf descriptor :content))))
+            (when (stringp (getf content :entry))
+              (setf (getf content :entry)
+                    (autolith-protocol:channel-subscription-interaction-detail subscription descriptor :entry-only-p t)))
+            (when (getf content :fields-cut-p)
+              (setf (getf content :fields)
+                    (loop for index below (getf content :field-count)
+                          collect (autolith-protocol:channel-subscription-interaction-detail
+                                   subscription descriptor :field-index index))
+                    (getf content :fields-cut-p) nil))
+            (setf (getf copy :content) content)
+            copy)
+        (autolith-protocol:world-mux-request-error (condition)
+          (unless (eq (autolith-protocol:world-mux-request-error-code condition) ':conflict)
+            (error condition))))
+      descriptor))
 
 (defmethod autolith::channel-subscription-present-event ((subscription session-subscription) event)
   "Apply native transcript deltas before forwarding events to the interface."
@@ -143,6 +167,12 @@ It is read and written under the lock.")
                (setf (session--refreshing-p session) t)
                (session--enqueue session
                                  (lambda () (session--refresh-transcript session subscription)))))))
+        ((:interaction-opened :interaction-updated)
+         (let ((descriptor (session--complete-interaction subscription (getf fields :data))))
+           (when descriptor
+             (let ((copy (copy-list fields)))
+               (setf (getf copy :data) descriptor)
+               (session--post session 'channel-event :payload (cons ':event copy))))))
         (otherwise
          (session--post session 'channel-event :payload event)))
       (unless (session--refreshing-p session)
@@ -201,7 +231,11 @@ It is read and written under the lock.")
         (session-load-earlier session)))
     (when (and resumed-p (get-properties cut '(:state)))
       (session--post session 'channel-event :payload (list ':event :topic ':state :data (getf cut :state))))
-    (session--post session 'channel-event :payload (list ':event :topic ':interactions :data (getf current :interactions))))
+    (session--post session 'channel-event
+                   :payload (list ':event :topic ':interactions
+                                  :data          (loop for descriptor in (getf current :interactions)
+                                                       for full = (session--complete-interaction subscription descriptor)
+                                                       when full collect full))))
   nil)
 
 
@@ -254,10 +288,9 @@ It is read and written under the lock.")
   "Attach to IDENTIFIER. Reuse the cut from RESUME if the server and incarnation match."
   (let ((subscription (make-instance 'session-subscription
                                      :session session :identifier identifier :connection connection
-                                     :fields  (list :incarnation incarnation :approves-p t)
-                                      :topics '(:state :transcript :activities :pending-input :navigate :prefill :detach
-                                                :work-started :work-finished :interaction-opened
-                                                :interaction-updated :interaction-settled)))
+                                     :fields   (list :incarnation incarnation :approves-p t)
+                                       :topics '(:state :transcript :activities :work-finished
+                                                 :interaction-opened :interaction-updated :interaction-settled)))
         (attached-p   nil))
     (bordeaux-threads:with-lock-held ((session--lock session))
       (setf (session--identifier session) identifier
@@ -339,6 +372,8 @@ It is read and written under the lock.")
 (defun session--enqueue (session function)
   "Add FUNCTION to the ordered requests of SESSION."
   (bordeaux-threads:with-lock-held ((session--lock session))
+    (when (session--closed-p session)
+      (error 'client-error :message "The channel is not attached."))
     (setf (session--requests session) (append (session--requests session) (list function)))
     (bordeaux-threads:condition-notify (session--condition session)))
   nil)
@@ -442,6 +477,29 @@ Requests that wait do not delay other requests."
                  (setf identifier (getf result :resource-id)))
             finally (return identifier)))))
 
+(-> session--invoke (session list) list)
+(defun session--invoke (session fields)
+  "Invoke the command in FIELDS and return its matching completion. Signal failed commands."
+  (let ((completed (autolith::channel-subscription-await-operation (session--subscription session)
+                                                                  ':invoke :fields fields)))
+    (unless (eq (getf completed :outcome) ':done)
+      (error 'client-error :message (or (getf completed :message) "The command did not finish.")))
+    completed))
+
+(-> session--input-kind (string list) keyword)
+(defun session--input-kind (text command-names)
+  "Classify TEXT with the shared invocation reader and the current command names."
+  (cond
+    ((autolith::input-async-lisp-p text)
+     ':lisp)
+    ((autolith::input-lisp-p text)
+     (let ((form (autolith::application-client--read-invocation text)))
+       (if (and form (member (string-downcase (first form)) command-names :test #'string=))
+           ':command
+           ':lisp)))
+    (t
+     ':message)))
+
 (-> session-submit (session string &key (:images list) (:steer-p boolean) (:source (or null keyword)) (:request t)) null)
 (defun session-submit (session text &key images steer-p source (request ':submit))
   "Submit TEXT and local IMAGES in order. SOURCE is :QUEUE for explicit queued input."
@@ -451,15 +509,26 @@ Requests that wait do not delay other requests."
      (session--report
       session request
       (lambda ()
-        (let* ((subscription  (session--subscription session))
-               (connection-id (autolith::channel-subscription-connection-id subscription))
-               (uploads       (mapcar (lambda (path) (session--upload-image session path)) images)))
-          (values ':ok
-                  (world--call (session-world session) (autolith::channel-subscription-connection subscription)
-                               (lambda ()
-                                 (autolith::channel-subscription-submit subscription text :steer-p       steer-p
-                                                                                          :source source :uploads uploads
-                                                                                          :connection-id connection-id)))))))))
+         (let* ((subscription  (session--subscription session))
+                (connection-id (autolith::channel-subscription-connection-id subscription))
+                (lisp-p        (or (autolith::input-lisp-p text) (autolith::input-async-lisp-p text)))
+                (kind          (session--input-kind text (when lisp-p
+                                                          (getf (session--call session ':operations nil) :command-names)))))
+           (when (and images (not (eq kind ':message)))
+             (error 'client-error :message "Lisp input cannot include image attachments."))
+           (values ':ok
+                   (case kind
+                     (:command
+                       (session--invoke session (list :input text)))
+                     (:lisp
+                      (session--call session ':evaluate (list :source text)))
+                     (otherwise
+                      (let ((uploads (mapcar (lambda (path) (session--upload-image session path)) images)))
+                        (world--call (session-world session) (autolith::channel-subscription-connection subscription)
+                                     (lambda ()
+                                       (autolith::channel-subscription-submit subscription text
+                                                                               :steer-p steer-p :source source
+                                                                               :uploads uploads :connection-id connection-id))))))))))))
   nil)
 
 (-> session-cancel (session (or null string)) null)
@@ -547,13 +616,9 @@ Requests that wait do not delay other requests."
       (:set-setting
        (session--set-setting session (portable-get params "name") (portable-get params "value")))
       (:invoke
-       (let* ((name      (portable-get params "operation"))
-              (fields    (list :operation name :arguments (portable-get params "arguments")))
-              (completed (autolith::channel-subscription-await-operation (session--subscription session)
-                                                                        command :fields fields)))
-         (unless (eq (getf completed :outcome) ':done)
-           (error 'client-error :message (or (getf completed :message) "The command did not finish.")))
-         (getf completed :result)))
+       (getf (session--invoke session (list :operation (portable-get params "operation")
+                                          :arguments   (portable-get params "arguments")))
+             :result))
       (otherwise
        (error 'client-error :message (format nil "The native service does not support ~A." method))))))
 

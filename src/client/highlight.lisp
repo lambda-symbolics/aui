@@ -35,21 +35,31 @@ If LANGUAGE is NIL, use the file type of PATHNAME instead."
           when (uiop:string-prefix-p prefix uri) return (subseq uri (length prefix))
           finally (return (and (uiop:absolute-pathname-p uri) uri)))))
 
+(defparameter *highlight-parenthesis-roles*
+  '(:syntax-parenthesis-1 :syntax-parenthesis-2 :syntax-parenthesis-3
+    :syntax-parenthesis-4 :syntax-parenthesis-5 :syntax-parenthesis-6)
+  "The repeating colors of nested Lisp parentheses.")
+
+(-> highlight--parenthesis-roles (string) simple-vector)
+(defun highlight--parenthesis-roles (source)
+  "Return a role for each structural parenthesis in SOURCE."
+  (map 'simple-vector
+       (lambda (depth)
+         (and depth (nth (mod depth (length *highlight-parenthesis-roles*)) *highlight-parenthesis-roles*)))
+       (parenchek:common-lisp-delimiter-depths source)))
+
 (-> source-highlight (string &key (:language (or null string)) (:pathname (or null string))) list)
 (defun source-highlight (source &key language pathname)
   "Return (ROLE . TEXT) spans for SOURCE, or NIL if highlighting is unavailable.
 Use LANGUAGE for a fenced block or infer it from PATHNAME. Color Lisp parentheses by depth."
   (highlight--seek-library)
   (handler-case
-      (let* ((found (and language
-                         (autolith::language-find (string-downcase language) :errorp nil)))
-             (spans (and (or found pathname)
-                         (autolith::syntax--highlight-spans
-                          source :language found :pathname pathname
-                          :rainbow-parentheses-p (highlight--lisp-p language pathname)))))
-        (mapcar (lambda (span)
-                  (cons (autolith::terminal-span-style span) (autolith::terminal-span-text span)))
-                spans))
+      (let ((found (and language (colorlisp:language-find (string-downcase language) :errorp nil))))
+        (when (or found pathname)
+          (colordiff:highlight-spans source :language found :pathname pathname
+                                    :role-overlay-function (when (highlight--lisp-p language pathname)
+                                                             #'highlight--parenthesis-roles)
+                                    :span-function         #'cons)))
     (error ()
       nil)))
 
@@ -64,7 +74,7 @@ rest of the row is the source of the line, colored for the language of the
 file PATHNAME. At most LIMIT rows of the change are returned."
   (highlight--seek-library)
   (handler-case
-      (autolith::render-diff :removed-content (and (plusp (length old)) old)
+      (colordiff:render-diff :removed-content (and (plusp (length old)) old)
                              :added-content   (and (plusp (length new)) new)
                              :source-path     pathname
                              :line-limit      limit

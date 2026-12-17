@@ -263,11 +263,11 @@ The row contains the name and the state of the agent and the unread counts."
 Rows are property lists. The :KIND of a row is :INBOX, :WORKSPACE or :CHANNEL.
 The rows are made once for each tree built by the sidebar model."
   (let* ((sidebar (world--sidebar world))
-         (entries (and sidebar (autolith::world-sidebar-entries sidebar)))
+         (entries (and sidebar (autolith::world-sidebar-result sidebar)))
          (known   (world--entries world)))
     (if (and known (eq (first known) entries))
         (rest known)
-        (let ((rows (mapcar #'world--entry-row entries)))
+        (let ((rows (map 'list (lambda (item) (world--entry-row (autolith::sidebar-item-entry item))) entries)))
           (setf (world--entries world) (cons entries rows))
           rows))))
 
@@ -290,16 +290,20 @@ Channels in folded nodes are included.
 The rows have the form returned by `world-entries'. The :PARENT of a row is
 the channel from which the channel was started. The rows are made once for
 each gathering of the tree."
-  (let* ((sidebar  (world--sidebar world))
-         (gathered (and sidebar (autolith::world-sidebar-inputs sidebar)))
-         (known    (world--rows world)))
-    (if (and known (eq (first known) gathered))
+  (let* ((sidebar (world--sidebar world))
+         (index   (and sidebar (autolith::world-sidebar-index sidebar)))
+         (known   (world--rows world)))
+    (if (and known (eq (first known) index))
         (rest known)
-        (let ((rows (and gathered
-                         (loop for entry in (autolith::world-sidebar-tree sidebar)
-                               when (typep entry 'autolith::sidebar-channel)
-                                 collect (world--entry-row entry)))))
-          (setf (world--rows world) (cons gathered rows))
+        (let ((rows (when index
+                      (labels ((visit (node)
+                                 (let ((entry (autolith::sidebar-item-entry
+                                               (autolith::make-sidebar-item :node node :open-p t))))
+                                   (append (when (typep entry 'autolith::sidebar-channel)
+                                             (list (world--entry-row entry)))
+                                           (mapcan #'visit (autolith::sidebar-node-children node))))))
+                        (mapcan #'visit (autolith::sidebar-index-roots index))))))
+          (setf (world--rows world) (cons index rows))
           rows))))
 
 (-> channel-row-waiting-p (list) boolean)
@@ -370,13 +374,13 @@ Return IDENTIFIER."
   "Open the workspace or channel node KEY in the tree of WORLD if the node is closed.
 Otherwise, close the node."
   (let* ((sidebar (world--sidebar world))
-         (node    (and sidebar
-                       (find key (autolith::world-sidebar-entries sidebar)
-                             :key  (lambda (entry)
-                                     (second (autolith::sidebar-entry-key entry)))
+         (item    (and sidebar
+                       (find key (autolith::world-sidebar-result sidebar)
+                             :key  (lambda (item)
+                                     (second (autolith::sidebar-node-key (autolith::sidebar-item-node item))))
                              :test #'equal))))
-    (when node
-      (autolith::world-sidebar--toggle sidebar node)))
+    (when item
+      (autolith::world-sidebar--toggle sidebar (autolith::sidebar-item-entry item))))
   nil)
 
 
@@ -384,9 +388,9 @@ Otherwise, close the node."
 
 (-> world-served-p (world) boolean)
 (defun world-served-p (world)
-  "Return true while WORLD has a native connection or is resuming a checkpoint."
+  "Return true while WORLD has an open native connection."
   (let ((connection (world--connection world)))
-    (and connection (not (autolith::world-mux-connection-closed-p connection)))))
+    (and connection (not (autolith-protocol:world-mux-connection-reason connection)))))
 
 (-> world--resubscribe (world autolith::world-mux-connection) null)
 (defun world--resubscribe (world connection)
@@ -468,15 +472,14 @@ Otherwise, close the node."
   (world-connect world)
   nil)
 
-(-> world--receipt (world list string) list)
-(defun world--receipt (world hello operation)
-  "Look up a lost reply if the server and operation scope match the original connection."
+(-> world--receipt (world string string &key (:operation string)) list)
+(defun world--receipt (world server-id scope &key operation)
+  "Look up OPERATION if the current server and operation scope match the original connection."
   (let* ((connection (world-connect world))
          (current    (autolith::world-mux-connection-hello connection))
-         (scope      (getf hello :operation-scope))
          (fields     (list :operation-id operation)))
-    (when (and scope (equal scope (getf current :operation-scope))
-               (equal (getf hello :server-id) (getf current :server-id)))
+    (when (and (equal scope (getf current :operation-scope))
+               (equal server-id (getf current :server-id)))
       (loop repeat 20
             do (let ((receipt (autolith::world-mux-call connection ':operation-status :fields fields)))
                  (case (getf receipt :status)
@@ -490,7 +493,9 @@ Otherwise, close the node."
 (-> world--call (world autolith::world-mux-connection function) t)
 (defun world--call (world connection function)
   "Call FUNCTION once. Recover a lost mutation reply from the server ledger if possible."
-  (let ((hello (autolith::world-mux-connection-hello connection)))
+  (let* ((hello     (autolith::world-mux-connection-hello connection))
+         (server-id (getf hello :server-id))
+         (scope     (getf hello :operation-scope)))
     (handler-case (funcall function)
       (autolith::world-mux-interrupted (condition)
         (unless (and (world--uncertain-p condition)
@@ -498,9 +503,10 @@ Otherwise, close the node."
           (error condition))
         (let ((outcome (handler-case
                            (progn
-                             (unless (autolith::world-mux-interrupted-reconnect-id condition)
-                               (autolith::world-mux-await-closed connection))
-                            (world--receipt world hello (autolith::world-mux-interrupted-operation-id condition)))
+                             (autolith::world-mux-await-closed connection)
+                             (when (and server-id scope)
+                               (world--receipt world server-id scope
+                                               :operation (autolith::world-mux-interrupted-operation-id condition))))
                          (error () nil))))
           (case (first outcome)
             (:result

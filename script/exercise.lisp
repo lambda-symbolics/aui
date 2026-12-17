@@ -89,11 +89,11 @@
                  (block     (first (box-block-children (first (second (item-blocks item))))))
                  (paragraph (text-block-paragraph block))
                  (width     (lisp-source-block-columns block))
-                 (formatter (find-symbol "APPLICATION--EXPANDED-LISP-SOURCE" :autolith)))
-            (exercise-expect "expanded LOOP source matches terminal layout at its measured width"
-                             (string= (if (and formatter (fboundp formatter))
-                                          (funcall formatter source width (lisp-source-block-align-values-p block))
-                                          (clinedi:lisp-source-layout source width))
+                 (layout    (clinedi:lisp-source-layout source width)))
+            (exercise-expect "expanded LOOP source matches shared layout at its measured width"
+                             (string= (if (lisp-source-block-align-values-p block)
+                                          (lisp-layout:format-source layout)
+                                          layout)
                                       (paragraph-text paragraph)))
             (exercise-expect "expanded Lisp source has syntax highlighting"
                              (some #'span-style (paragraph-spans paragraph))))

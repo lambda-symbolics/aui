@@ -13,7 +13,6 @@
                      (typep (getf endpoint :port) '(integer 1 65535))
                      (eql (getf endpoint :version) 1)
                      (stringp (getf endpoint :server-id))
-                     (stringp (getf endpoint :token))
                      (not (read-byte stream nil nil)))
           (error 'client-error :message "Invalid endpoint from the Autolith launcher."))
         endpoint)

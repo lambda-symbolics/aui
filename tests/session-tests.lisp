@@ -41,10 +41,16 @@
 (fiveam:test a-channel-that-goes-away-closes-the-session-once
   (test-call-with-session
    (lambda (session subscription queue)
-     (autolith::channel-subscription-forget subscription)
-     (autolith::channel-subscription-forget subscription)
-     (fiveam:is (session-closed-p session))
-     (fiveam:is (equal '(:closed) (mapcar #'attachment-event-state (ui-queue-drain queue)))))))
+     (let (ran)
+       (session--enqueue session (lambda () (push ':first ran)
+                                  (autolith::channel-subscription-forget subscription)))
+       (session--enqueue session (lambda () (push ':second ran)))
+       (session--work session)
+       (autolith::channel-subscription-forget subscription)
+       (fiveam:is (equal '(:first) ran))
+       (fiveam:signals client-error (session--enqueue session (lambda () nil)))
+       (fiveam:is (session-closed-p session))
+       (fiveam:is (equal '(:closed) (mapcar #'attachment-event-state (ui-queue-drain queue))))))))
 
 (fiveam:test losing-a-mutation-reply-differs-from-failure-before-sending
   (test-call-with-session
@@ -68,3 +74,66 @@
     (fiveam:is (null (portable-get view "active" t)))
     (fiveam:is (eq ':false (portable-get view "result")))
     (fiveam:is (eq ':null (session--portable-value ':null)))))
+
+(fiveam:test classify-submissions-with-the-channel-command-names
+  (dolist (row '(("hello" :message) ("status" :message) ("(status)" :command)
+                 ("(private-command :value 3)" :command) ("(+ 1 2)" :lisp)
+                 ("(unknown-command)" :lisp) ("? (status)" :lisp)))
+    (fiveam:is (eq (second row) (session--input-kind (first row) '("status" "private-command"))))))
+
+(defclass test-detail-subscription (session-subscription)
+  ()
+  (:documentation "A subscription that returns small windows of fixed approval detail."))
+
+(defmethod autolith-protocol:channel-subscription-call ((subscription test-detail-subscription) method &rest fields)
+  "Return fixed detail windows or a superseded revision conflict."
+  (declare (ignore subscription method))
+  (when (= (getf fields :revision) 3)
+    (autolith-protocol:world-mux-reject ':conflict "The approval changed."))
+  (let* ((field-p (get-properties fields '(:field-index)))
+         (text    (if field-p "name=value" "complete request"))
+         (start   (getf fields :offset))
+         (end     (min (length text) (+ start 3))))
+    (list :interaction-id (getf fields :interaction-id) :revision (getf fields :revision)
+          :start start :end end :length (length text) :text (subseq text start end)
+          :next (when (< end (length text)) end) :name-end (when field-p 4))))
+
+(fiveam:test read-full-approval-detail-before-publishing-the-ready-cut
+  (test-call-with-session
+   (lambda (session original queue)
+     (declare (ignore original))
+     (let* ((subscription (make-instance 'test-detail-subscription :session session :identifier "channel"))
+            (descriptor   '(:id "approval" :revision 4 :kind :approval :detail-available-p t
+                            :content (:entry "preview" :field-count 1 :fields-cut-p t)))
+            (cut          (list :status ':resumed :interactions (list descriptor))))
+       (autolith-protocol:channel-subscription-attachment-ready subscription cut "connection")
+       (let* ((event   (channel-event-payload (first (ui-queue-drain queue))))
+              (content (getf (first (getf (rest event) :data)) :content)))
+         (fiveam:is (equal "complete request" (getf content :entry)))
+         (fiveam:is (equal '((:name "name" :value "=value")) (getf content :fields))))
+       (fiveam:is (equal "preview" (getf (getf descriptor :content) :entry)))
+       (fiveam:is (null (session--complete-interaction
+                         subscription (list* :revision 3 (alexandria:remove-from-plist descriptor :revision)))))))))
+
+(fiveam:test sidebar-visible-rows-and-full-channel-rows-follow-the-shared-index
+  (let* ((world   (make-instance 'world))
+         (sidebar (autolith::world-sidebar-create (constantly nil)))
+         (inputs  '(:topology ((:kind :workspace :key "workspace" :name "Workspace" :path "/workspace/")
+                               (:kind :channel :channel-id "a" :name "parent" :path "/workspace/" :depth 0 :rank 0)
+                               (:kind :channel :channel-id "b" :name "child" :parent "a" :path "/workspace/"
+                                :depth 1 :rank 1))
+                    :statuses ((:channel-id "a" :state :working) (:channel-id "b" :state :idle)))))
+    (setf (world--sidebar world) sidebar)
+    (autolith::world-sidebar--take sidebar inputs)
+    (fiveam:is (equal '(nil "a") (mapcar (lambda (row) (getf row :id)) (world-entries world))))
+    (let ((rows (world-channel-rows world)))
+      (fiveam:is (equal '("a" "b") (mapcar (lambda (row) (getf row :id)) rows)))
+      (fiveam:is (equal '(0 1) (mapcar (lambda (row) (getf row :depth)) rows)))
+      (fiveam:is (equal '(:working :idle) (mapcar (lambda (row) (getf row :state)) rows))))
+    (world-toggle-node world "a")
+    (fiveam:is (equal '(nil "a" "b") (mapcar (lambda (row) (getf row :id)) (world-entries world))))
+    (setf (world-current-channel world) "b")
+    (fiveam:is (getf (third (world-entries world)) :current-p))
+    (world-toggle-node world "workspace")
+    (fiveam:is (= 1 (length (world-entries world))))
+    (fiveam:is (equal '("a" "b") (mapcar (lambda (row) (getf row :id)) (world-channel-rows world))))))

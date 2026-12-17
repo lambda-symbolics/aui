@@ -456,26 +456,30 @@ not be changed by the exercise."
 (defun exercise-live--drop-socket (workbench)
   "Shut down the current TCP socket without unsubscribing or stopping the server."
   (let* ((connection (world--connection (workbench-world workbench)))
-         (socket     (autolith::world-mux-connection-socket connection)))
+         (socket     (autolith-protocol::world-mux-connection-socket connection)))
     (sb-bsd-sockets:socket-shutdown socket :direction ':io))
   nil)
 
 (-> exercise-live--native-reconnect (workbench) null)
 (defun exercise-live--native-reconnect (workbench)
   "Drop the TCP socket and check that retry resumes the operation scope."
-  (let* ((world      (workbench-world workbench))
-         (connection (world--connection world))
-         (hello      (autolith::world-mux-connection-hello connection))
-         (channel    (workbench-channel workbench)))
+  (let* ((world              (workbench-world workbench))
+         (connection         (world--connection world))
+         (hello              (autolith-protocol:world-mux-connection-hello connection))
+         (channel            (workbench-channel workbench))
+         (previous-operation nil))
     ;; Compare an acknowledged open with its receipt after losing the socket.
-    (let* ((ticket    (autolith::world-mux-begin-call connection ':open :fields (list :channel channel)))
-           (reply     (autolith::world-mux-await-call connection ticket))
-           (operation (autolith::world-mux-ticket-operation-id ticket)))
+    (let* ((ticket    (autolith-protocol:world-mux-begin-call connection ':open :fields (list :channel channel)))
+           (reply     (autolith-protocol:world-mux-await-call connection ticket))
+           (operation (autolith-protocol:world-mux-ticket-operation-id ticket)))
+      (setf previous-operation operation)
       (exercise-live--drop-socket workbench)
-      (autolith::world-mux-await-closed connection)
+      (autolith-protocol:world-mux-await-closed connection)
       (exercise-expect "the server returns the original open receipt after TCP loss"
                        (and (equal channel (getf reply :channel-id))
-                            (equal (list :result reply) (world--receipt world hello operation)))))
+                            (equal (list :result reply)
+                                   (world--receipt world (getf hello :server-id) (getf hello :operation-scope)
+                                                   :operation operation)))))
     (exercise-expect "the attachment closes after TCP loss"
                      (exercise-live--until workbench
                                            (lambda () (eq (workbench-attachment workbench) ':closed))))
@@ -485,7 +489,7 @@ not be changed by the exercise."
                       workbench
                       (lambda ()
                         (let* ((next  (world--connection world))
-                               (reply (autolith::world-mux-connection-hello next)))
+                               (reply (autolith-protocol:world-mux-connection-hello next)))
                           (and (workbench-attached-p workbench) (not (eq next connection))
                                (equal channel (workbench-channel workbench))
                                (equal (getf hello :server-id) (getf reply :server-id))
@@ -493,8 +497,18 @@ not be changed by the exercise."
     (exercise-expect "the operation scope is the same on the new connection"
                      (let ((scope (getf hello :operation-scope)))
                        (and (stringp scope)
-                            (equal scope (getf (autolith::world-mux-connection-hello
-                                                (world--connection world)) :operation-scope))))))
+                            (equal scope (getf (autolith-protocol:world-mux-connection-hello
+                                                (world--connection world)) :operation-scope)))))
+    (let* ((next      (world--connection world))
+           (ticket    (autolith-protocol:world-mux-begin-call next ':open :fields (list :channel channel)))
+           (reply     (autolith-protocol:world-mux-await-call next ticket))
+           (operation (autolith-protocol:world-mux-ticket-operation-id ticket)))
+      (exercise-expect "a mutation after recovery receives a new operation ID and a recoverable receipt"
+                       (and (not (equal operation previous-operation))
+                            (equal channel (getf reply :channel-id))
+                            (equal (list :result reply)
+                                   (world--receipt world (getf hello :server-id) (getf hello :operation-scope)
+                                                   :operation operation))))))
   nil)
 
 (-> exercise-live--delete-child (workbench) string)
@@ -619,15 +633,15 @@ not be changed by the exercise."
 (defun exercise-live--peer-answer (workbench value)
   "Answer on a second connection and check that the original route receives the settlement."
   (let* ((configuration (world-configuration (workbench-world workbench)))
-         (connection    (autolith::world-mux-connect (endpoint-from-launcher configuration)
-                                                     :capabilities '(:approvals)))
+         (connection    (autolith-protocol:world-mux-connect (endpoint-from-launcher configuration)
+                                                           :capabilities '(:approvals)))
          (approval      (workbench-approval workbench)))
     (unwind-protect
          (progn
            (exercise-expect
             "both connections reach the same server"
-            (equal (getf (autolith::world-mux-connection-hello connection) :server-id)
-                   (getf (autolith::world-mux-connection-hello (world--connection (workbench-world workbench)))
+            (equal (getf (autolith-protocol:world-mux-connection-hello connection) :server-id)
+                   (getf (autolith-protocol:world-mux-connection-hello (world--connection (workbench-world workbench)))
                          :server-id)))
           (multiple-value-bind (identifier started-p incarnation)
               (autolith::world-client-open connection :channel (workbench-channel workbench))
@@ -641,8 +655,8 @@ not be changed by the exercise."
                                                                                 :interaction-settled))))
               (unwind-protect
                    (progn
-                     (autolith::channel-subscription-attach peer)
-                     (let ((reply     (autolith::channel-subscription-call
+                     (autolith-protocol:channel-subscription-attach peer)
+                     (let ((reply     (autolith-protocol:channel-subscription-call
                                        peer ':answer-interaction :interaction-id (getf approval :id)
                                        :revision (getf approval :revision) :action ':choose :value value))
                            (settled-p nil))
@@ -669,7 +683,7 @@ not be changed by the exercise."
                                             (lambda () (exercise-live--idle-p workbench))
                                             :seconds 25)))
                  (session--release peer)))))
-      (autolith::world-mux-close connection)))
+      (autolith-protocol:world-mux-close connection)))
   nil)
 
 (-> exercise-live--rename (workbench string) null)

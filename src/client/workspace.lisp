@@ -25,9 +25,7 @@ agenda cannot be read."
               collect (list :id       (autolith::agenda-item-identifier item)
                             :status   (autolith::agenda-item-status item)
                             :text     (autolith::agenda-item-text item)
-                            :memories (if (fboundp 'autolith::agenda-item-fact-identifiers)
-                                          (autolith::agenda-item-fact-identifiers item)
-                                          (autolith::agenda-item-memory-identifiers item)))))
+                            :memories (autolith::agenda-item-fact-identifiers item))))
     (error (condition)
       (error 'client-error
              :message (format nil "The agenda could not be read: ~A" (condition-report condition))))))
@@ -54,10 +52,10 @@ agenda cannot be read."
 
 (-> workspace-memories (string &key (:query (or null string))) list)
 (defun workspace-memories (directory &key query)
-  "Return cards for the facts or legacy memories of DIRECTORY, stale entries first.
+  "Return fact cards of DIRECTORY, stale entries first.
 
-If QUERY is given, only the memories found by a recall search for QUERY are
-returned. Each memory is a property list of :ID, :TITLE, :CONTENT, :STATUS,
+If QUERY is given, return the facts matched by QUERY. Each card is a
+property list of :ID, :TITLE, :CONTENT, :STATUS,
 :SUMMARY, :SCOPE, :PROVENANCE and :DATE. The :ID is the short identifier that
 people type. The status is one of :CURRENT, :STALE and :UNVERIFIED. The
 summary is the reason why the memory is not current. Signal a CLIENT-ERROR if
@@ -65,23 +63,7 @@ the memories cannot be read."
   (handler-case
       (let ((configuration (workspace--configuration directory)))
         (stable-sort
-         (if (fboundp 'autolith::application-fact--title)
-             (workspace--fact-cards configuration query)
-             (let ((memories (if (and query (plusp (length query)))
-                                 (autolith::memory-search configuration query)
-                                 (autolith::memory-list configuration)))
-                   (assessor (autolith::memory-assessor-create configuration)))
-               (loop for memory in memories
-                     for assessment = (autolith::memory-assess assessor memory)
-                     collect (list :id         (autolith::memory-short-identifier memory)
-                                   :title      (autolith::application-memory--title memory)
-                                   :content    (autolith::memory-content memory)
-                                   :status     (autolith::memory-assessment-status assessment)
-                                   :summary    (autolith::memory-assessment-summary assessment)
-                                   :scope      (autolith::memory-scope memory)
-                                   :provenance (autolith::application-memory--provenance memory)
-                                   :date       (autolith::application-memory--date
-                                                (autolith::memory-updated-at memory))))))
+         (workspace--fact-cards configuration query)
          #'<
          :key (lambda (memory)
                 (ecase (getf memory :status)

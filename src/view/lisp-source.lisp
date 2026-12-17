@@ -2,6 +2,9 @@
 
 ;;;; -- Lisp Source --
 
+(defparameter *lisp-source-columns* 100
+  "The maximum number of columns in a Lisp source block.")
+
 (defclass lisp-source-block (text-block)
   ((sources
     :initarg       :sources
@@ -18,21 +21,18 @@
     :accessor      lisp-source-block-columns
     :type          (or null integer)
     :documentation "The column budget used for the last source layout."))
-  (:documentation "Lisp tool input laid out with the terminal client formatter."))
+  (:documentation "Lisp tool input formatted at the width of the block."))
 
 (-> lisp-source--layout (list integer &key (:align-values-p boolean)) string)
 (defun lisp-source--layout (sources columns &key align-values-p)
-  "Lay out SOURCES within COLUMNS with the terminal source formatter and width cap."
-  (let ((width     (min autolith::*application-lisp-input-columns* (max 1 columns)))
-        (formatter (find-symbol "APPLICATION--EXPANDED-LISP-SOURCE" :autolith)))
+  "Lay out SOURCES within COLUMNS. Optionally align Lisp values."
+  (let ((width (min *lisp-source-columns* (max 1 columns))))
     (format nil "~{~A~^~%~}"
             (loop for source in sources
-                  collect (cond ((and formatter (fboundp formatter))
-                                 (funcall formatter source width align-values-p))
-                                ((find-if (lambda (character) (find character '(#\Newline #\Return))) source)
-                                 source)
-                                (t
-                                 (clinedi:lisp-source-layout source width)))))))
+                  for layout = (if (find-if (lambda (character) (find character '(#\Newline #\Return))) source)
+                                   source
+                                   (clinedi:lisp-source-layout source width))
+                  collect (if align-values-p (lisp-layout:format-source layout) layout)))))
 
 (-> make-lisp-source-block (list &key (:align-values-p boolean)) lisp-source-block)
 (defun make-lisp-source-block (sources &key align-values-p)
@@ -45,10 +45,10 @@
                  :margin-bottom  6))
 
 (defmethod block-layout ((block lisp-source-block) width)
-  "Lay BLOCK out with the terminal formatter within the usable monospace column budget."
+  "Lay BLOCK out within the usable monospace column budget."
   (let* ((paragraph (text-block-paragraph block))
          (cell      (max 1 (text-width "M" (paragraph-style paragraph))))
-         (columns   (min autolith::*application-lisp-input-columns*
+         (columns   (min *lisp-source-columns*
                          (max 1 (floor (- width (text-block-indent block)) cell)))))
     (unless (eql columns (lisp-source-block-columns block))
       (setf (paragraph-spans paragraph) (code-spans (lisp-source--layout (lisp-source-block-sources block) columns

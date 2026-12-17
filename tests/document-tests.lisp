@@ -171,7 +171,7 @@ The estimated height of an entry is equal to the real height."
       (fiveam:is (equal '("Failed" "Could not start the shell.")
                         (mapcar (lambda (leaf) (paragraph-text (first leaf))) (block-leaves failure)))))))
 
-(fiveam:test expanded-lisp-input-uses-the-terminal-source-layout
+(fiveam:test expanded-lisp-input-uses-the-shared-source-layout
   (let* ((sources    (list "(loop for file in (directory \"src/**/*.lisp\") for text = (uiop:read-file-string file) when (search \"defun\" text) collect (list file (length text)) finally (return :done))"
                            (format nil "(loop for n below 3~%      collect n)")
                            "(list #| a (nested #| comment |#) |# #'absent-package:item #.(error \"display only\") #\\( #1=(shared) #1#) ; trailing (("
@@ -182,19 +182,16 @@ The estimated height of an entry is equal to the real height."
                                     :arguments (list (cons "forms" sources)) :output diagnostic))
          (blocks     (box-block-children (entries--tool-detail entry))))
     (fiveam:is (equal sources (lisp-source-block-sources (first blocks))))
-    (let ((formatter (find-symbol "APPLICATION--EXPANDED-LISP-SOURCE" :autolith)))
-      (fiveam:is (lisp-source-block-align-values-p (first blocks)))
-      (dolist (columns '(36 100 200))
-        (let ((width (min columns autolith::*application-lisp-input-columns*)))
-          (fiveam:is (string= (format nil "~{~A~^~%~}"
-                                      (loop for source in sources
-                                            collect (cond ((and formatter (fboundp formatter))
-                                                           (funcall formatter source width t))
-                                                          ((find #\Newline source)
-                                                           source)
-                                                          (t
-                                                           (clinedi:lisp-source-layout source width)))))
-                              (lisp-source--layout (lisp-source-block-sources (first blocks)) columns :align-values-p t))))))
+    (fiveam:is (lisp-source-block-align-values-p (first blocks)))
+    (dolist (columns '(36 100 200))
+      (let ((width (min columns *lisp-source-columns*)))
+        (fiveam:is (string= (format nil "~{~A~^~%~}"
+                                   (loop for source in sources
+                                         for layout = (if (find #\Newline source)
+                                                          source
+                                                          (clinedi:lisp-source-layout source width))
+                                         collect (lisp-layout:format-source layout)))
+                           (lisp-source--layout (lisp-source-block-sources (first blocks)) columns :align-values-p t)))))
     (fiveam:is (equal (list "Failed" diagnostic)
                       (mapcar (lambda (leaf) (paragraph-text (first leaf))) (block-leaves (second blocks)))))))
 

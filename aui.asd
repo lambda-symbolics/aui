@@ -32,8 +32,12 @@
   :author      "Lambda Symbolics"
   :license     "COLL-Attribution"
   :depends-on  (#:aui/toolkit
-                #:autolith
+                #:autolith/client
                 #:clinedi
+                #:colorlisp
+                #:colordiff
+                #:parenchek
+                #:lisp-layout
                 #:sito
                 #:sb-posix
                 #:bordeaux-threads)
@@ -158,6 +162,7 @@
      (:file "history-tests")
      (:file "session-tests")
      (:file "document-tests")
+     (:file "workbench-tests")
      (:file "tool-evaluation-tests")
      (:file "tool-files-tests")
      (:file "tool-jobs-tests")

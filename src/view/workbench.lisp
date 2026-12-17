@@ -107,6 +107,10 @@
     :accessor      workbench-operations
     :type          list
     :documentation "The commands and tools of the channel as portable rows, once fetched.")
+   (completion-revision
+    :initform      nil
+    :accessor      workbench--completion-revision
+    :documentation "The revision of the fetched operation catalogue.")
    (settings
     :initform      nil
     :accessor      workbench-settings
@@ -408,6 +412,8 @@ goal comes from the newest goal record seen in the history and in live events."
                                                :load-earlier (lambda () (workbench-load-earlier workbench)))
           (workbench-status workbench)        nil
           (workbench-state workbench)         nil
+          (workbench-operations workbench)    nil
+          (workbench--completion-revision workbench) nil
           (workbench-working-p workbench)     nil
           (workbench-working-since workbench) nil
           (workbench-approval workbench)      nil
@@ -941,19 +947,27 @@ composer until the agent takes it up."
 
 (-> workbench--native-state (workbench list) null)
 (defun workbench--native-state (workbench state)
-  "Apply the native channel STATE to the window."
-  (setf (workbench-state workbench) (session--portable-value state))
-  (workbench--note-status workbench
-                          (list :state              (getf state :turn-state)
-                                :turn-token         (getf state :turn-token)
-                                :cwd                (getf state :workspace)
-                                :permission-mode    (getf state :permission-mode)
-                                :conversation-title (getf state :title)
-                                :model              (getf state :model)
-                                :reasoning-effort   (getf state :effort)
-                                :job-live-count     (getf state :live-job-count)))
-  (when (getf state :pending-input)
-    (setf (workbench--pending-counts workbench) (getf state :pending-input)))
+  "Apply the fields in native channel STATE to the window."
+  (let* ((known  (workbench-state workbench))
+         (update (session--portable-value state))
+         (status (copy-list (workbench-status workbench))))
+    (setf (workbench-state workbench)
+          (cons ':object
+                (append (rest update)
+                        (loop for (key value) on (rest known) by #'cddr
+                              unless (portable-member-p update key) append (list key value)))))
+    (loop for (key value) on state by #'cddr
+          for mapped = (second (assoc key '((:turn-state :state) (:turn-token :turn-token)
+                                            (:workspace :cwd) (:permission-mode :permission-mode)
+                                            (:title :conversation-title) (:model :model)
+                                            (:effort :reasoning-effort) (:live-job-count :job-live-count))))
+          when mapped do (setf (getf status mapped) value))
+    (workbench--note-status workbench status))
+  (when (get-properties state '(:queue))
+    (setf (workbench--pending-counts workbench) (getf state :queue)))
+  (when (and (get-properties state '(:completion-revision))
+             (not (equal (getf state :completion-revision) (workbench--completion-revision workbench))))
+    (workbench-refresh workbench "_autolith/operations"))
   nil)
 
 (-> workbench--native-transcript (workbench list) null)
@@ -1000,24 +1014,10 @@ composer until the agent takes it up."
                   (setf (workbench--interactions workbench)
                         (if old (substitute data old entries) (append entries (list data)))))))
           (workbench--show-native-approval workbench))
-         (:navigate
-          (let ((channel (getf data :channel-id)))
-            (when channel
-              (workbench-open workbench :channel channel))))
-         (:detach
-          (workbench-leave workbench))
-         (:prefill
-          (let ((text (getf data :text)))
-            (when (stringp text)
-              (setf (composer-text workbench) text
-                    (workbench-history-index workbench) nil)
-              (composer-caret-to-end workbench))))
          (:activities
           (setf (getf (workbench-status workbench) :job-live-count) (getf data :live-job-count))
           (workbench-refresh-jobs workbench))
-         (:pending-input
-          (setf (workbench--pending-counts workbench) data))
-         ((:work-started :work-finished)
+         (:work-finished
           (let* ((identifier (getf data :submission-id))
                  (pending    (workbench-pending workbench)))
             (when identifier
@@ -1025,8 +1025,7 @@ composer until the agent takes it up."
                 (when (some #'fourth pending)
                   (pushnew identifier (workbench--early-work workbench) :test #'equal)))
               (setf (workbench-pending workbench) (remove identifier pending :key #'first :test #'equal))))
-          (when (eq (getf fields :topic) ':work-finished)
-            (workbench-refresh-jobs workbench)))))))
+          (workbench-refresh-jobs workbench))))))
   nil)
 
 (-> workbench--attachment-event (workbench attachment-event) null)
@@ -1062,6 +1061,15 @@ composer until the agent takes it up."
              (workbench-failure workbench)    (or (workbench-failure workbench) detail "The channel closed.")))))
   nil)
 
+(-> workbench--follow-deletion (workbench list) null)
+(defun workbench--follow-deletion (workbench result)
+  "Leave a deleted channel for the destination in the owned invocation RESULT."
+  (let ((destination (portable-get result "destination")))
+    (when (and (equal (portable-get result "deletion") "accepted")
+               (autolith::identifier-p destination))
+      (workbench-open workbench :channel destination)))
+  nil)
+
 (-> workbench--result-event (workbench result-event) boolean)
 (defun workbench--result-event (workbench event)
   "Apply the result EVENT of a request made by WORKBENCH. Return T if the window needs to be drawn again."
@@ -1094,7 +1102,8 @@ composer until the agent takes it up."
          (setf (workbench-state workbench) value)))
       ((equal request "_autolith/operations")
        (when ok-p
-         (setf (workbench-operations workbench) (portable-items (portable-get value "items")))))
+        (setf (workbench-operations workbench) (portable-items (portable-get value "items"))
+              (workbench--completion-revision workbench) (portable-get value "revision"))))
       ((equal request "_autolith/settings")
        (when ok-p
          (setf (workbench-settings workbench) (portable-items (portable-get value "items")))))
@@ -1112,7 +1121,9 @@ composer until the agent takes it up."
                        (or (result-event-report event) "the channel refused.")))))
       ((and (consp request) (eq (first request) ':invoke))
        (if ok-p
-           (workbench-refresh workbench "_autolith/state" "_autolith/settings")
+           (if (equal (second request) "delete")
+               (workbench--follow-deletion workbench value)
+               (workbench-refresh workbench "_autolith/state" "_autolith/settings"))
            (setf (workbench-notice workbench)
                  (format nil "(~A ~A) failed: ~A" (second request) (third request)
                          (or (result-event-report event) "the channel refused it")))))
@@ -1175,6 +1186,8 @@ composer until the agent takes it up."
                        (remove pending (workbench-pending workbench) :test #'eq))))))
        (unless (some #'fourth (workbench-pending workbench))
          (setf (workbench--early-work workbench) nil))
+       (when (and ok-p (eq (getf value :kind) ':channel-deletion))
+         (workbench--follow-deletion workbench (session--portable-value (getf value :result))))
        (unless ok-p
          (setf (workbench-notice workbench)
                (or (result-event-report event) "could not send the message"))))

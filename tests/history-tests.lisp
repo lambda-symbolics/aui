@@ -32,13 +32,13 @@
       (native-transcript-update next '(:op :append :id "b" :offset 0 :text "δ")))))
 
 (fiveam:test yield-notices-show-the-author-and-the-positive-counts
-  (let* ((records                          '((:id "a" :kind :notice :data (:name "yield" :text "" :author "review" :live-agent-count 1 :live-job-count nil))
-                                             (:id "b" :kind :notice :data (:name "yield" :text "" :author "build" :live-agent-count 2 :live-job-count 1))
-                                             (:id "c" :kind :notice :data (:name "yield" :text "" :live-job-count 3))
-                                             (:id "d" :kind :notice :data (:name "yield" :text "" :live-job-count 0))))
-         (autolith::*world-frame-keywords* (autolith::world-mux--wire-table))
-         (reply                            (autolith::world-frame-decode (autolith::world-frame-encode (list :reply :result records))))
-         (notices                          (native-transcript-entries (getf (rest reply) :result))))
+  (let* ((records '((:id "a" :kind :notice :data (:name "yield" :text "" :author "review" :live-agent-count 1 :live-job-count nil))
+                    (:id "b" :kind :notice :data (:name "yield" :text "" :author "build" :live-agent-count 2 :live-job-count 1))
+                    (:id "c" :kind :notice :data (:name "yield" :text "" :live-job-count 3))
+                    (:id "d" :kind :notice :data (:name "yield" :text "" :live-job-count 0))))
+         (reply   (autolith-protocol:world-frame-decode
+                    (autolith-protocol:world-frame-encode (list :reply :result records))))
+         (notices (native-transcript-entries (getf (rest reply) :result))))
     (fiveam:is (equal '("review" "build" "AL") (mapcar #'notice-entry-text notices)))
     (fiveam:is (search "1 agent" (notice-entry-body (first notices))))
     (fiveam:is (search "2 agents and 1 job" (notice-entry-body (second notices))))
@@ -51,9 +51,8 @@
          (args   (autolith::json-object "id" "build" "arguments" params))
          (call   (list :id "t" :order '(2 0) :kind ':tool-call
                        :data (list :call-id '("scope" "c") :name "procedure.run" :arguments args)))
-         (page   (let ((autolith::*world-frame-keywords* (autolith::world-mux--wire-table)))
-                   (getf (rest (autolith::world-frame-decode
-                                (autolith::world-frame-encode (list :reply :result (list call))))) :result)))
+         (page   (getf (rest (autolith-protocol:world-frame-decode
+                              (autolith-protocol:world-frame-encode (list :reply :result (list call))))) :result))
          (rows   (native-transcript--merge (list result) page))
          (items  (native-transcript-entries rows))
          (entry  (first items)))
