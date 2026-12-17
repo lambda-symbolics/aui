@@ -519,6 +519,61 @@
       (exercise-expect "the folder under the composer can be clicked"
                        (exercise--region workbench ':status-directory))
       (setf (workbench-working-p workbench) t)
+      ;; Native notices contain literal text, local styles and local actions.
+      (stage-resize stage 1200 800)
+      (let* ((records '((:id "notice-fixture" :kind :notice
+                         :data (:name "operation" :label "Facts" :level :success
+                                :text   "Saved **fact**: insert or visit"
+                                :ranges ((:start 0 :end 5 :kind :success))
+                                :links  ((:start 16 :end 22 :insert-text "(facts)")
+                                         (:start 26 :end 31 :url "https://example.org"))))
+                        (:id "stdout-fixture" :kind :output
+                         :data (:name "stdout" :format :plain :text "captured output"))
+                        (:id "value-fixture" :kind :output
+                         :data (:name "value" :format :lisp :text "(:saved 1)"))
+                        (:id "handoff-fixture" :kind :output
+                         :data (:name "handoff" :format :plain :text "background job is running"))))
+             (entries (native-transcript-entries records)))
+        (dolist (entry entries)
+          (transcript-append transcript entry))
+        (setf (composer-text workbench) "prefix suffix"
+              (lightfast:text-insert-position (workbench-editor workbench)) 7)
+        (document-scroll-to-entry document (first entries))
+        (exercise--draw workbench)
+        (let ((link (find-if (lambda (region)
+                              (let ((id (region-identifier region)))
+                                (and (consp id) (eq (first id) ':link) (functionp (second id)))))
+                            (stage--regions stage))))
+          (exercise-expect "a native notice insertion link preserves the draft around the caret"
+                           (and link
+                                (exercise--click workbench (region-identifier link))
+                                (string= "prefix (facts)suffix" (composer-text workbench))
+                                (= 14 (lightfast:text-insert-position (workbench-editor workbench))))))
+        (exercise--draw workbench)
+        (alexandria:when-let ((directory (uiop:getenvp "AUI_EXERCISE_SHOTS")))
+          (save-window-picture (workbench-window workbench)
+                               (namestring (merge-pathnames "native-notices.png" (uiop:ensure-directory-pathname directory))))))
+      (let* ((entry  (first (native-transcript-entries
+                             '((:id "typed-document" :kind :notice
+                                :data (:format :document :level :info :subject :status
+                                       :blocks ((:heading "Channel status")
+                                                (:fields (("Model" (:kind :model :text "mock-1"))
+                                                          ("Permission" "Ask first")))
+                                                (:table :columns ("Work" "Count") :rows (("Jobs" "2") ("Agents" "1")))
+                                                (:meter :label "Cached input" :value 42 :maximum 100 :note "tokens")
+                                                (:paragraph ("Next: " (:kind :command :text "Show status"
+                                                                       :action (:insert "(status)")))))))))))
+             (blocks (entry-blocks entry nil)))
+        (transcript-append transcript entry)
+        (document-scroll-to-entry document entry)
+        (exercise--draw workbench)
+        (exercise-expect "a typed native document includes selectable fields and a table"
+                         (and (= 6 (length blocks))
+                              (typep (fourth blocks) 'table-block)
+                              (search "Model: mock-1" (notice-entry-text entry))))
+        (alexandria:when-let ((directory (uiop:getenvp "AUI_EXERCISE_SHOTS")))
+          (save-window-picture (workbench-window workbench)
+                               (namestring (merge-pathnames "typed-document.png" (uiop:ensure-directory-pathname directory))))))
       (exercise-expect "no failure was reported" (null (workbench-notice workbench)))))
   *exercise-failures*)
 

@@ -71,6 +71,7 @@
       :components
       ((:file "prose")
        (:file "lisp-source")
+       (:file "notice-document")
        (:file "entries")
        (:file "tool-evaluation")
        (:file "tool-files")

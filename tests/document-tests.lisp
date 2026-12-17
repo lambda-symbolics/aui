@@ -8,6 +8,35 @@
 
 (fiveam:in-suite document)
 
+(fiveam:test structured-native-notice-blocks
+  "Test that structured notices retain block content, inline actions and selectable cells."
+  (let* ((inserted                nil)
+         (*notice-insert-handler* (lambda (text) (setf inserted text)))
+         (data                    '(:format :document :level :error :subject :prompt-cache
+                                    :blocks ((:heading "Status")
+                                             (:paragraph ("Read " (:kind :command :text "status" :action (:insert "(status)"))))
+                                             (:fields (("Model" (:kind :model :text "mock-1"))))
+                                             (:table :columns ("Name" "Count") :rows (("cached" "42")))
+                                             (:list ((:state :done :text "ready" :detail "checked")))
+                                             (:code :language :lisp :text "(+ 19 23)")
+                                             (:markdown "**Details**")
+                                             (:meter :label "Cache" :value 42 :maximum 100 :note "tokens"))))
+         (entry                   (first (native-transcript-entries (list (list :id "document" :kind ':notice :data data)))))
+         (blocks                  (entry-blocks entry nil))
+         (paragraph               (text-block-paragraph (second blocks)))
+         (link                    (find-if #'span-link (paragraph-spans paragraph))))
+    (fiveam:is (equal data (notice-entry-document entry)))
+    (fiveam:is (eq ':failure (notice-entry-tone entry)))
+    (fiveam:is (search "Model: mock-1" (notice-entry-text entry)))
+    (fiveam:is (= 9 (length blocks)))
+    (fiveam:is (equal "Read status" (paragraph-text paragraph)))
+    (fiveam:is (typep (fourth blocks) 'table-block))
+    (fiveam:is (equal "42" (paragraph-text (second (second (table-block-rows (fourth blocks)))))))
+    (fiveam:is (typep (seventh blocks) 'code-block))
+    (fiveam:is (equal "Cache: 42 of 100 (tokens)" (paragraph-text (text-block-paragraph (ninth blocks)))))
+    (fiveam:is (functionp (span-link link)))
+    (funcall (span-link link))
+    (fiveam:is (equal "(status)" inserted))))
 (fiveam:test follow-only-complete-mentions-in-prose
   (let* ((target                 nil)
          (*prose-mention-opener* (lambda (id) (setf target id)))
@@ -19,6 +48,30 @@
     (fiveam:is (equal "https://example.org" (second links)))
     (funcall (first links))
     (fiveam:is (equal "p17" target))))
+
+(fiveam:test native-notice-documents-retain-text-styles-and-actions
+  "Test that a semantic notice has selectable text and locally executable links."
+  (let* ((inserted                nil)
+         (*notice-insert-handler* (lambda (text) (setf inserted text)))
+         (text                    "Saved **fact**: insert or visit")
+         (entry                   (first (native-transcript-entries
+                                          (list (list :id "notice" :kind ':notice
+                                                      :data (list :name "operation" :label "Facts" :level ':success :text text
+                                                                  :ranges '((:start 0 :end 5 :kind :success)
+                                                                            (:start 6 :end 14 :kind :future-kind))
+                                                                  :links  '((:start 16 :end 22 :insert-text "(facts)")
+                                                                            (:start 26 :end 31 :url "https://example.org"))))))))
+         (blocks                  (entry-blocks entry nil))
+         (spans                   (paragraph-spans (row-block-paragraph (second blocks))))
+         (links                   (remove nil (mapcar #'span-link spans))))
+    (fiveam:is (eq ':success (notice-entry-tone entry)))
+    (fiveam:is (equal "Facts" (paragraph-text (text-block-paragraph (first blocks)))))
+    (fiveam:is (equal text (format nil "~{~A~}" (mapcar #'span-text spans))))
+    (fiveam:is (equal *green* (text-style-color (span-style (first spans)))))
+    (fiveam:is (= 2 (length links)))
+    (funcall (first links))
+    (fiveam:is (equal "(facts)" inserted))
+    (fiveam:is (equal "https://example.org" (second links)))))
 
 (defclass test-block (flow-block)
   ()

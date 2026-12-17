@@ -406,29 +406,45 @@ not be changed by the exercise."
 
 (-> exercise-live--native-status (workbench) null)
 (defun exercise-live--native-status (workbench)
-  "Submit (status) and check the Lisp input and plain status panel records."
-  (let (panel-p)
+  "Invoke (status), then evaluate Lisp through the composer and inspect both native results."
+  (let ((known   (map 'list #'entry-identifier (transcript-entries (workbench-transcript workbench))))
+        (panel-p nil))
     (exercise-live--type workbench "(status)" #xff0d)
     (exercise-expect
-     "(status) produces a Lisp input record followed by a plain status panel"
+     "(status) produces a structured status panel through native invocation"
      (exercise-live--until
       workbench (lambda () panel-p)
       :observe (lambda (event)
                  (when (typep event 'channel-event)
                    (destructuring-bind (kind &rest fields) (channel-event-payload event)
                      (when (eq kind ':native-transcript)
-                       (loop with input-p = nil
-                             for record in (getf fields :records)
-                             for body = (getf record :data)
-                             for text = (getf body :text)
-                             do (case (getf record :kind)
-                                  (:input
-                                   (when (and (eq (getf body :format) ':lisp) (equal text "(status)"))
-                                     (setf input-p t)))
-                                  (:notice
-                                   (when (and input-p (eq (getf body :format) ':plain)
-                                              (stringp text) (search "mock-1" text))
-                                     (setf panel-p t))))))))))))
+                       (dolist (record (getf fields :records))
+                         (let* ((body (getf record :data))
+                                (text (native-transcript--text record)))
+                           (when (and (not (member (native-transcript--identifier (getf record :id)) known :test #'equal))
+                                      (eq (getf record :kind) ':notice)
+                                      (eq (getf body :format) ':document)
+                                      (stringp text) (search "mock-1" text))
+                             (setf panel-p t)))))))))))
+  (exercise-live--picture workbench "live-native-status")
+  (let ((known   (map 'list #'entry-identifier (transcript-entries (workbench-transcript workbench))))
+        (value-p nil))
+    (exercise-live--type workbench "(+ 19 23)" #xff0d)
+    (exercise-expect
+     "Lisp entered in the composer produces a native Lisp value"
+     (exercise-live--until
+      workbench (lambda () value-p)
+      :observe (lambda (event)
+                 (when (typep event 'channel-event)
+                   (destructuring-bind (kind &rest fields) (channel-event-payload event)
+                     (when (eq kind ':native-transcript)
+                       (dolist (record (getf fields :records))
+                         (let ((body (getf record :data)))
+                           (when (and (not (member (native-transcript--identifier (getf record :id)) known :test #'equal))
+                                      (eq (getf record :kind) ':output)
+                                      (eq (getf body :format) ':lisp)
+                                      (equal (getf body :text) "42"))
+                             (setf value-p t)))))))))))
   nil)
 
 (-> exercise-live--native-mode (workbench) null)
@@ -845,10 +861,11 @@ not be changed by the exercise."
                                 (exercise-live--until workbench
                                                       (lambda () (workbench-attached-p workbench))
                                                       :seconds 25)))
-             (exercise-expect "the provider cache miss arrives as a warning with the lost reads in its body"
+             (exercise-expect "the provider cache document includes measured lost reads"
                               (some (lambda (notice)
-                                      (and (eq (notice-entry-tone notice) ':warning)
-                                           (search "cached tokens lost" (or (notice-entry-body notice) ""))))
+                                      (and (eq (getf (notice-entry-document notice) :subject) ':prompt-cache)
+                                           (eq (notice-entry-tone notice) ':failure)
+                                           (search "cached tokens lost" (notice-entry-text notice))))
                                     (exercise-live--entries workbench 'notice-entry)))
              (exercise-live--picture workbench "live-cache-miss")
              (let ((tool (first (exercise-live--entries workbench 'tool-entry))))

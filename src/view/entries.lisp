@@ -123,6 +123,9 @@ leads to the channel the message came from."
            :children      (append
                            (list (make-text-block (spans (list (user-entry-sender entry) name))
                                                   :style name :margin-bottom 4))
+                           (when origin
+                             (list (make-text-block (spans (channel-display-name origin))
+                                                    :style (text-style ':meta) :margin-bottom 4)))
                            body
                            (when (and origin opener)
                              (list (make-instance 'button-block
@@ -641,6 +644,8 @@ The arguments and the result are shown in the opened row. A plan update is drawn
 
 (defmethod entry-blocks ((entry notice-entry) toggle)
   "Draw the statement and any supporting text. Open longer detail on a click."
+  (when (notice-entry-document entry)
+    (return-from entry-blocks (notice-document-blocks entry)))
   (let* ((tone       (notice-entry-tone entry))
          (body       (notice-entry-body entry))
          (detail     (notice-entry-detail entry))
@@ -675,8 +680,7 @@ The arguments and the result are shown in the opened row. A plan update is drawn
                                     :mark-color color
                                     :title      nil
                                     :paragraph  (make-paragraph
-                                                 (spans (list (text-clean (notice-entry-text entry))
-                                                              (text-style ':label-bold :color color)))
+                                                 (notice-document-spans entry :color color)
                                                  :style style)
                                     :trailing   (and (entry-time entry) (entries--clock (entry-time entry)))
                                     :style      style
@@ -689,7 +693,10 @@ The arguments and the result are shown in the opened row. A plan update is drawn
                                                      (lambda () (funcall opener channel)))))
                                     :margin-top 4))
          (preview    (or body (and detail (not expanded-p) (entries--last-line detail)))))
-    (append (list row)
+    (append (when (notice-entry-heading entry)
+              (list (make-text-block (spans (notice-entry-heading entry))
+                                     :style (text-style ':label-bold) :indent 28 :margin-top 4)))
+            (list row)
             (when preview
               (let ((style (text-style ':small)))
                 (list (make-text-block (spans (text-clean preview))
@@ -721,7 +728,10 @@ The arguments and the result are shown in the opened row. A plan update is drawn
   "Draw selectable command output under its invocation."
   (declare (ignore toggle))
   (list (entries--output-block (output-entry-text entry)
-                               :label (output-entry-invocation entry) :margin-top 8)))
+                               :spans (when (eq (output-entry-format entry) ':lisp)
+                                        (loop for (role . text) in (source-highlight (output-entry-text entry) :language "lisp")
+                                              collect (make-span text (code-role-style role))))
+                                :label (output-entry-invocation entry) :margin-top 8)))
 
 (defmethod entry-blocks ((entry marker-entry) toggle)
   "Draw the marker as a rule across the column, with the label of the marker."

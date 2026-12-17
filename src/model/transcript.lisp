@@ -182,6 +182,30 @@ The result of the call contains the same identifier.")
     :reader        notice-entry-text
     :type          string
     :documentation "The statement of the notice.")
+   (document
+    :initarg       :document
+    :initform      nil
+    :reader        notice-entry-document
+    :type          list
+    :documentation "The structured native document, or NIL for a plain notice.")
+   (heading
+    :initarg       :heading
+    :initform      nil
+    :reader        notice-entry-heading
+    :type          (or null string)
+    :documentation "The operation label displayed above the notice, or NIL.")
+   (ranges
+    :initarg       :ranges
+    :initform      nil
+    :reader        notice-entry-ranges
+    :type          list
+    :documentation "The semantic character ranges in the notice text.")
+   (links
+    :initarg       :links
+    :initform      nil
+    :reader        notice-entry-links
+    :type          list
+    :documentation "The link targets and character ranges in the notice text.")
    (body
     :initarg       :body
     :initform      nil
@@ -215,6 +239,12 @@ The result of the call contains the same identifier.")
     :accessor      output-entry-text
     :type          string
     :documentation "The output, laid out by Autolith for a fixed-pitch face.")
+   (format
+    :initarg       :format
+    :initform      ':plain
+    :reader        output-entry-format
+    :type          keyword
+    :documentation "The semantic format of the output text.")
    (invocation
     :initarg       :invocation
     :initform      nil

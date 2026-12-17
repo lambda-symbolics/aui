@@ -71,7 +71,9 @@
 (defun native-transcript--text (record)
   "Return the text of RECORD. Mark partial records."
   (let* ((data (getf record :data))
-         (text (or (getf data :text) "")))
+         (text (if (eq (getf data :format) ':document)
+                   (autolith::document-text data)
+                   (or (getf data :text) ""))))
     (if (or (getf data :truncated-p) (plusp (getf data :start 0)))
         (concatenate 'string "[partial record]" (string #\Newline) text)
         text)))
@@ -120,45 +122,127 @@
           (setf (entry-identifier notice) (native-transcript--identifier (getf record :id)))
           notice))))
 
+(-> native-transcript--notice-tone (list) notice-tone)
+(defun native-transcript--notice-tone (data)
+  "Return the local tone of the semantic notice DATA."
+  (case (getf data :level)
+    (:warning
+     ':warning)
+    (:error
+     ':failure)
+    (:success
+     ':success)
+    (otherwise
+     ':quiet)))
+
+(-> native-transcript--notice-ranges (list string keyword) list)
+(defun native-transcript--notice-ranges (data text key)
+  "Return ranges from DATA rebased to the displayed TEXT, including its partial marker."
+  (let* ((start  (getf data :start 0))
+         (length (length (getf data :text "")))
+         (end    (+ start length))
+         (prefix (- (length text) length)))
+    (loop for range in (getf data key)
+          for from = (getf range :start)
+          for to = (getf range :end)
+          when (and (integerp from) (integerp to) (< from to)
+                    (< from end) (> to start)
+                    (or (eq key ':ranges) (<= start from to end)))
+            collect (let ((copy (copy-list range)))
+                      (setf (getf copy :start) (+ prefix (- (max start from) start))
+                            (getf copy :end) (+ prefix (- (min end to) start)))
+                      copy))))
+
+(-> native-transcript--notice-links (list string) list)
+(defun native-transcript--notice-links (data text)
+  "Return semantic links in DATA and the participant target of an idle notice."
+  (let* ((author      (getf data :author))
+         (participant (getf data :participant-id))
+         (start       (when (and (equal (getf data :name) "idle-subscription")
+                                 (stringp author) (plusp (length author)) (stringp participant))
+                        (search author text))))
+    (append (native-transcript--notice-ranges data text ':links)
+            (when start
+              (list (list :start start :end (+ start (length author)) :participant-id participant))))))
+
+(-> native-transcript--message (list string list) (or null entry))
+(defun native-transcript--message (data text properties)
+  "Return a message or channel notification from DATA, TEXT and entry PROPERTIES."
+  (setf (getf properties :mentions) (getf data :mentions))
+  (case (getf data :role)
+    (:assistant
+     (apply #'make-instance 'assistant-entry :text text :streaming-p (getf data :active-p) properties))
+    (:user
+     (let* ((delivery (getf data :delivery))
+            (channel  (if (eq delivery ':notice) (getf data :source-channel-id) (getf data :channel-id)))
+            (author   (or (getf data :author) (getf data :participant-id))))
+       (if (member delivery '(:subscription :mention))
+           (apply #'make-instance 'notice-entry :channel channel
+                  :text                                  (format nil "~A~A in ~A"
+                                                                 (if (eq delivery ':mention)
+                                                                     (format nil "~{~A~^, ~}: "
+                                                                             (mapcar (lambda (item) (or (getf item :label) (getf item :participant-id)))
+                                                                                     (getf data :mentioned)))
+                                                                     "")
+                                                                 (or author "participant") (or channel "channel"))
+                  properties)
+           (apply #'make-instance 'user-entry :text text :sender author :origin channel properties))))))
+
 (-> native-transcript--entry (list) (or null entry))
 (defun native-transcript--entry (record)
-  "Make an entry from the message, thought or notice in RECORD."
+  "Make an entry from the message, thought, output or notice in RECORD."
   (let* ((data       (getf record :data))
          (text       (native-transcript--text record))
+         (name       (getf data :name))
          (properties (list :identifier (native-transcript--identifier (getf record :id)) :time (getf record :time))))
-    (when (and (eq (getf record :kind) ':notice) (equal (getf data :name) "yield"))
-      (return-from native-transcript--entry
-        (apply #'record--yield-notice (getf data :author) (getf data :live-agent-count) (getf data :live-job-count)
-               properties)))
-    (when (and (eq (getf record :kind) ':notice) (uiop:string-prefix-p "! " text))
-      (let ((notice (record--cache-notice (subseq text 2) (getf record :time))))
-        (when notice
-          (setf (entry-identifier notice) (getf properties :identifier))
-          (return-from native-transcript--entry notice))))
     (case (getf record :kind)
       (:input
-       (apply #'make-instance 'output-entry :invocation text properties))
+       (apply #'make-instance 'output-entry :invocation text :format ':lisp properties))
+      (:output
+       (cond
+         ((member name '("handoff" "no-values" "aborted" "error") :test #'equal)
+          (apply #'make-instance 'notice-entry :text text
+                 :tone                               (cond
+                                                       ((equal name "error")
+                                                        ':failure)
+                                                       ((member name '("aborted" "handoff") :test #'equal)
+                                                        ':warning)
+                                                       (t
+                                                        ':quiet))
+                 :body                               (when (equal name "aborted") "evaluation aborted")
+                 properties))
+         (t
+          (apply #'make-instance 'output-entry :text text
+                 :format                             (or (getf data :format) ':plain)
+                 :invocation                         (cond
+                                                       ((equal name "stdout")
+                                                        "Output")
+                                                       ((eq (getf data :format) ':lisp)
+                                                        "Value")
+                                                       (t
+                                                        "Report"))
+                 properties))))
       (:message
-       (setf (getf properties :mentions) (getf data :mentions))
-       (case (getf data :role)
-         (:user
-          (apply #'make-instance 'user-entry :text text :sender (getf data :author) properties))
-         (:assistant
-          (apply #'make-instance 'assistant-entry :text text :streaming-p (getf data :active-p) properties))))
+       (native-transcript--message data text properties))
       (:thought
        (apply #'make-instance 'reasoning-entry :text text :streaming-p (getf data :active-p) properties))
       ((:notice :compaction)
-       (apply #'make-instance 'notice-entry :text (or (projector--notice-line text) text)
-              :tone                               (case (getf data :severity)
-                                                    (:warning
-                                                     ':warning)
-                                                    (:error
-                                                     ':failure)
-                                                    (:success
-                                                     ':success)
-                                                    (otherwise
-                                                     ':quiet))
-              properties)))))
+       (cond
+         ((equal name "yield")
+          (apply #'record--yield-notice (getf data :author) (getf data :live-agent-count) (getf data :live-job-count)
+                 properties))
+         ((equal name "tool-schemas")
+          (apply #'make-instance 'schemas-entry :names (getf data :names) properties))
+         ((eq (getf data :format) ':document)
+          (apply #'make-instance 'notice-entry :text text :document data
+                 :tone (native-transcript--notice-tone data) properties))
+         (t
+          (apply #'make-instance 'notice-entry :text text
+                 :heading                            (when (equal name "operation") (getf data :label))
+                 :ranges                             (native-transcript--notice-ranges data text ':ranges)
+                 :links                              (native-transcript--notice-links data text)
+                 :tone                               (native-transcript--notice-tone data)
+                 properties)))))))
 
 (-> native-transcript-entries (list) list)
 (defun native-transcript-entries (records)

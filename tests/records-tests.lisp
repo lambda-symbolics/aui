@@ -543,3 +543,47 @@ The sequence number of the record is SEQUENCE, and the wire JSON is WIRE-JSON."
       (fiveam:is (unavailable))
       (setf (tool-entry-output read) (concatenate 'string (substitute #\z #\w header) body))
       (fiveam:is (unavailable)))))
+
+
+(fiveam:test native-evaluation-parts-retain-their-format-and-outcome
+  "Test that evaluation output, values and terminal outcomes produce visible entries."
+  (loop for (name format expected-type expected-tone) in
+          '(("stdout" :plain output-entry nil)
+            ("value" :lisp output-entry nil)
+            ("value" :plain output-entry nil)
+            ("handoff" :plain notice-entry :warning)
+            ("no-values" :plain notice-entry :quiet)
+            ("aborted" :plain notice-entry :warning)
+            ("error" :plain notice-entry :failure))
+        for entry = (first (native-transcript-entries
+                            (list (list :id "evaluation" :kind ':output
+                                        :data (list :name name :format format :text "result")))))
+        do (fiveam:is (typep entry expected-type))
+           (if expected-tone
+               (progn
+                 (fiveam:is (eq expected-tone (notice-entry-tone entry)))
+                 (fiveam:is (equal "result" (notice-entry-text entry))))
+               (progn
+                 (fiveam:is (eq format (output-entry-format entry)))
+                 (fiveam:is (equal "result" (output-entry-text entry)))))))
+
+
+(fiveam:test native-channel-deliveries-use-their-semantic-origins
+  "Test that message deliveries retain their channel and notifications use one line."
+  (loop for (delivery origin) in '((:post "target") (:notice "source")
+                                   (:subscription "target") (:mention "target"))
+        for entry = (first (native-transcript-entries
+                            (list (list :id "delivery" :kind ':message
+                                        :data (list :role ':user :delivery delivery :author "@sam"
+                                                    :channel-id "target" :source-channel-id "source"
+                                                    :mentioned '((:label "@pat" :participant-id "p2"))
+                                                    :text      "message body")))))
+        do (if (typep entry 'user-entry)
+               (progn
+                 (fiveam:is (equal origin (user-entry-origin entry)))
+                 (fiveam:is (equal "message body" (user-entry-text entry))))
+               (progn
+                 (fiveam:is (equal origin (notice-entry-channel entry)))
+                 (fiveam:is (search "@sam" (notice-entry-text entry)))
+                 (when (eq delivery ':mention)
+                   (fiveam:is (search "@pat" (notice-entry-text entry))))))))
