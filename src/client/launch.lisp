@@ -237,6 +237,8 @@ The options are read in the same way as in the session start of Autolith."
                                  :immutable-p                 immutable-p
                                  :defer-provider-validation-p t
                                  (append
+                                  (when (bundle-root)
+                                    (list :source-root (merge-pathnames "libexec/autolith/" (bundle-root))))
                                   (when directory
                                     (list :working-directory
                                           (autolith::platform-truename

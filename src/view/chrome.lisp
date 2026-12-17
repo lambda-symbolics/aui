@@ -588,7 +588,7 @@ Context counts estimated by Autolith start with a tilde."
   (unless *mascot*
     (setf *mascot*
           (or (lightfast:load-image
-               (uiop:native-namestring (asdf:system-relative-pathname :aui "assets/mascot.png")))
+               (uiop:native-namestring (bundle-asset-path "mascot.png")))
               ':missing)))
   (if (eq *mascot* ':missing)
       y

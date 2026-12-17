@@ -20,8 +20,18 @@ The command is the launcher of the release or of the checkout."
 
 (-> installation-program () string)
 (defun installation-program ()
-  "Return the namestring of the autolith command of the Autolith used to build this client."
-  (installation--program (asdf:system-source-directory ':autolith)))
+  "Return the installed sibling launcher, the checkout launcher or autolith from PATH."
+  (let* ((root     (bundle-root))
+         (checkout (installation--program (asdf:system-source-directory ':autolith))))
+    (or (when root
+          (uiop:native-namestring (merge-pathnames "bin/autolith" root)))
+        (when (probe-file checkout)
+          checkout)
+        (handler-case
+            (uiop:run-program '("sh" "-c" "command -v autolith") :output '(:string :stripped t))
+          (uiop:subprocess-error ()
+            nil))
+        (error 'client-error :message "Autolith was not found. Add autolith to PATH."))))
 
 (-> installation-update-notice (autolith::configuration) (or null string))
 (defun installation-update-notice (configuration)
@@ -54,11 +64,17 @@ Do nothing if the variable is already set or if Autolith is a checkout.
 
 Checkouts build that library on first use. Releases contain the library
 prebuilt, because the machine may not have a compiler for it."
-  (let ((root (installation--release-root (asdf:system-source-directory ':autolith))))
+  (let ((root (or (bundle-root)
+                  (installation--release-root (asdf:system-source-directory ':autolith)))))
     (when (and root (not (uiop:getenvp "COLORLISP_NATIVE_LIBRARY")))
       (let ((library (find-if #'probe-file
-                              (list (merge-pathnames "lib/libcolorlisp-tree-sitter.dylib" root)
-                                    (merge-pathnames "lib/libcolorlisp-tree-sitter.so" root)))))
+                              (loop for directory in '("lib/aui/" "lib/")
+                                    append (loop for name in '("libcolorlisp-tree-sitter.dylib"
+                                                               "libcolorlisp-tree-sitter.so")
+                                                 collect (merge-pathnames
+                                                          (concatenate 'string directory name) root))))))
+        (when (and (bundle-root) (null library))
+          (error 'client-error :message "The release has no native Colorlisp library."))
         (when library
           (setf (uiop:getenv "COLORLISP_NATIVE_LIBRARY") (uiop:native-namestring library))))))
   nil)

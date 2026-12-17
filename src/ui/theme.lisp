@@ -120,7 +120,7 @@ others, it is the family followed by a style word."
 (-> theme--register-bundled-fonts () boolean)
 (defun theme--register-bundled-fonts ()
   "Register the fonts bundled with AUI for this process. Returns T if all fonts were registered."
-  (let ((files (uiop:directory-files (asdf:system-relative-pathname :aui "assets/fonts/") "*.ttf")))
+  (let ((files (uiop:directory-files (bundle-asset-path "fonts/") "*.ttf")))
     (and files
          (handler-case (values (lightfast:register-font-files (mapcar #'uiop:native-namestring files)))
            (error ()

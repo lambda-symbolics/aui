@@ -19,13 +19,14 @@
      (:module "ui"
       :serial t
       :components
-      ((:file "theme")
-       (:file "paint")
-       (:file "picture")
-       (:file "stage")
-       (:file "paragraph")
-       (:file "blocks")
-       (:file "controls")))))))
+       ((:file "bundle")
+        (:file "theme")
+        (:file "paint")
+        (:file "picture")
+        (:file "stage")
+        (:file "paragraph")
+        (:file "blocks")
+        (:file "controls")))))))
 
 (asdf:defsystem #:aui
   :description "A native graphical client for Autolith."
