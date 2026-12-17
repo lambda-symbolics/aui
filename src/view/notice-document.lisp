@@ -37,13 +37,13 @@
   (cond
     ((and (stringp (getf link :participant-id)) *prose-mention-opener*)
      (let ((participant (getf link :participant-id))
-           (handler *prose-mention-opener*))
+           (handler     *prose-mention-opener*))
        (lambda () (funcall handler participant))))
     ((stringp (getf link :copy-text))
      (let ((text (getf link :copy-text)))
        (lambda () (lightfast:copy-text text))))
     ((and (stringp (getf link :insert-text)) *notice-insert-handler*)
-     (let ((text (getf link :insert-text))
+     (let ((text    (getf link :insert-text))
            (handler *notice-insert-handler*))
        (lambda () (funcall handler text))))
     ((stringp (getf link :url))
@@ -73,9 +73,9 @@
                                  (text-style ':label :color color))
                              :link target))))
 
-
 (defparameter *notice-document-color* nil
   "The default ink of the document being converted to display blocks.")
+
 (-> notice-document--inline (t &key (:style text-style)) list)
 (defun notice-document--inline (text &key (style (text-style ':label :color *notice-document-color*)))
   "Return spans for structured inline TEXT, including its semantic actions."
@@ -83,11 +83,14 @@
         collect (if (stringp part)
                     (make-span part style)
                     (let* ((action (getf part :action))
-                           (key (case (first action)
-                                  (:copy ':copy-text)
-                                  (:insert ':insert-text)
-                                  (:open-url ':url)))
-                           (link (when key (notice-document--link (list key (second action))))))
+                           (key    (case (first action)
+                                     (:copy
+                                      ':copy-text)
+                                     (:insert
+                                      ':insert-text)
+                                     (:open-url
+                                      ':url)))
+                           (link   (when key (notice-document--link (list key (second action))))))
                       (make-span (getf part :text "")
                                  (or (when link (text-style ':label :color *blue*))
                                      (notice-document--style (getf part :kind) *notice-document-color*)
@@ -147,9 +150,9 @@
                      (list (make-text-block (notice-document--inline (getf item :detail))
                                             :style (text-style ':label) :indent 18 :margin-bottom 4))))))
     (:code
-     (let* ((fields (rest block))
+     (let* ((fields   (rest block))
             (language (string-downcase (getf fields :language ':plain)))
-            (text (getf fields :text "")))
+            (text     (getf fields :text "")))
        (list (make-code-block text :label language :spans (code-spans text language) :margin-top 6 :margin-bottom 6))))
     (:markdown
      (prose-blocks (second block) :style (text-style ':label)))
@@ -165,8 +168,11 @@
 (defun notice-document-blocks (entry)
   "Return the structured blocks of the document in ENTRY."
   (let ((*notice-document-color* (case (notice-entry-tone entry)
-                                   (:failure *red*)
-                                   (:warning *amber*)
-                                   (:success *green*))))
+                                   (:failure
+                                    *red*)
+                                   (:warning
+                                    *amber*)
+                                   (:success
+                                    *green*))))
     (loop for block in (getf (notice-entry-document entry) :blocks)
           append (notice-document--block block))))
