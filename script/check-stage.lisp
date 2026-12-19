@@ -13,6 +13,7 @@
     (lightfast:load-library)
     (assert (theme--register-bundled-fonts))
     (assert (lightfast:load-image (uiop:native-namestring (bundle-asset-path "mascot.png"))))
+    (assert (lightfast:load-image (uiop:native-namestring (bundle-asset-path "mascot-dark.png"))))
     (dolist (example '(("c" . "int main(void) { return 7; }")
                        ("rust" . "fn main() { let answer = 7; }")
                        ("json" . "{\"answer\": 7}")))

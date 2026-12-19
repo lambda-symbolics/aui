@@ -34,7 +34,10 @@
     ((140 84 0) . (244 196 96))
     ((22 72 148) . (150 196 252))
     ((112 38 118) . (226 168 232)))
-  "A list of all accent inks associated with their lighter versions for an inverted ground.")
+  "A list of all accent inks associated with their lighter versions for a dark ground.")
+
+(defparameter *theme-dark-p* nil
+  "True if the ground is dark and the foreground is light.")
 
 (defparameter *serif-families*
   '("Times New Roman MT Std" "Times New Roman" "Tinos" "Liberation Serif" "Nimbus Roman" "DejaVu Serif")
@@ -129,7 +132,7 @@ others, it is the family followed by a style word."
 
 (-> theme-install () null)
 (defun theme-install ()
-  "Load the faces. Make all widgets created afterwards flat, with a paper ground and ink."
+  "Load the faces and apply the saved theme."
   (let* ((bundled-p (theme--register-bundled-fonts))
          (installed (lightfast:system-font-names))
          (serif     (theme--family *serif-families* installed))
@@ -151,6 +154,21 @@ others, it is the family followed by a style word."
                   ':mono-bold         (face mono ':bold)
                   ':mono-italic       (face mono ':italic)
                   ':mono-bold-italic  (face mono ':bold-italic)))))
+  (theme-apply (not (null (preference ':dark-theme))))
+  nil)
+
+(-> theme-font (keyword) integer)
+(defun theme-font (face)
+  "Return the font number loaded for FACE, such as :SERIF-BOLD or :MONO."
+  (or (getf *fonts* face)
+      (error 'theme-error :message (format nil "Face ~S is not loaded. Call THEME-INSTALL first." face))))
+
+(-> theme-apply (boolean) null)
+(defun theme-apply (dark-p)
+  "Apply dark colors if DARK-P is true, or light colors otherwise."
+  (setf *theme-dark-p* dark-p
+        *paper*        (if dark-p '(0 0 0) '(255 254 250))
+        *ink*          (if dark-p '(255 254 250) '(0 0 0)))
   (lightfast:apply-flat-theme :background *paper*
                               :foreground *ink*
                               :selection  *ink*
@@ -160,12 +178,6 @@ others, it is the family followed by a style word."
                               :text-size  19
                               :mono-font  (theme-font ':mono))
   nil)
-
-(-> theme-font (keyword) integer)
-(defun theme-font (face)
-  "Return the font number loaded for FACE, such as :SERIF-BOLD or :MONO."
-  (or (getf *fonts* face)
-      (error 'theme-error :message (format nil "Face ~S is not loaded. Call THEME-INSTALL first." face))))
 
 
 ;;;; -- Text Styles --

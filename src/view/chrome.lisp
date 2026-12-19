@@ -137,6 +137,8 @@
                     (lambda () (workbench-new-channel workbench)))
               (item "New channel in another folder…"
                     (lambda () (workbench-new-channel-elsewhere workbench)))
+              (item (if *theme-dark-p* "Use light theme" "Use dark theme")
+                    (lambda () (window-toggle-theme workbench)))
               (make-choice)
               (item "Status"
                     (lambda () (panel-show-output workbench "Status" "status")))
@@ -576,8 +578,8 @@ Context counts estimated by Autolith start with a tilde."
                  :align  ':center)
   (+ y (text-style-line-height style)))
 
-(defvar *mascot* nil
-  "The loaded picture of the mascot of Autolith. The value is :MISSING if the picture could not be read, and NIL before the first try.")
+(defvar *mascots* (make-hash-table :test #'equal)
+  "The loaded mascot pictures indexed by asset name, or :MISSING for unreadable pictures.")
 
 (defparameter *mascot-size* '(250 . 225)
   "The size of the mascot, as (WIDTH . HEIGHT).")
@@ -585,17 +587,17 @@ Context counts estimated by Autolith start with a tilde."
 (-> chrome--paint-mascot (integer integer integer) integer)
 (defun chrome--paint-mascot (x y width)
   "Draw the mascot centered in WIDTH with the top at Y, and return the Y below it. If the picture is missing, draw nothing and return Y."
-  (unless *mascot*
-    (setf *mascot*
-          (or (lightfast:load-image
-               (uiop:native-namestring (bundle-asset-path "mascot.png")))
-              ':missing)))
-  (if (eq *mascot* ':missing)
-      y
-      (progn
-        (lightfast:draw-image *mascot* (+ x (floor (- width (first *mascot-size*)) 2)) y
-                              :width (first *mascot-size*) :height (rest *mascot-size*))
-        (+ y (rest *mascot-size*) 10))))
+  (let* ((name  (if *theme-dark-p* "mascot-dark.png" "mascot.png"))
+         (image (or (gethash name *mascots*)
+                    (setf (gethash name *mascots*)
+                          (or (lightfast:load-image (uiop:native-namestring (bundle-asset-path name)))
+                              ':missing)))))
+    (if (eq image ':missing)
+        y
+        (progn
+          (lightfast:draw-image image (+ x (floor (- width (first *mascot-size*)) 2)) y
+                                :width (first *mascot-size*) :height (rest *mascot-size*))
+          (+ y (rest *mascot-size*) 10)))))
 
 (-> empty-paint (workbench stage &key (:x integer) (:y integer) (:width integer) (:height integer)) null)
 (defun empty-paint (workbench stage &key x y width height)

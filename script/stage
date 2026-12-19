@@ -60,7 +60,7 @@ cp "$root/build/aui" "$destination/libexec/aui/aui"
 chmod 755 "$destination/bin/aui" "$destination/libexec/aui/aui"
 cp "$AUI_LIGHTFAST_ROOT/build/$library" "$destination/lib/aui/$library"
 cp -R "$root/assets/fonts" "$destination/share/aui/assets/"
-cp "$root/assets/mascot.png" "$root/assets/icon.png" "$destination/share/aui/assets/"
+cp "$root/assets/mascot.png" "$root/assets/mascot-dark.png" "$root/assets/icon.png" "$destination/share/aui/assets/"
 cp "$root/LICENSE.lisp" "$destination/share/aui/"
 printf 'format=1\naui=%s\nautolith=%s\nlightfast=%s\nsbcl=%s\nsystem=%s\narchitecture=%s\nnative_target=%s\ncompiler=%s\nbuild_os=%s\nbuild_libc=%s\n' \
   "$aui_commit" "$autolith_commit" "$lightfast_commit" "$sbcl_version" "$(uname -s)" "$(uname -m)" \

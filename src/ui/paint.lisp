@@ -20,19 +20,20 @@
 (-> accent-color () list)
 (defun accent-color ()
   "Return the brand green for the current ground."
-  (if *on-ink-p* *green-light* *green*))
+  (ground-tint *green*))
 
 (-> ground-tint (list) list)
 (defun ground-tint (color)
-  "Return COLOR for the current ground. On an inverted ground, accent inks are replaced by their lighter versions."
-  (or (and *on-ink-p*
+  "Return the accent ink for the current ground, with lighter colors on dark grounds."
+  (or (and (not (eq *theme-dark-p* *on-ink-p*))
            (rest (assoc color *accents-on-ink* :test #'equal)))
       color))
 
 (-> paint--color (list) null)
 (defun paint--color (color)
   "Set the drawing color to COLOR, which is a (RED GREEN BLUE) list."
-  (lightfast:draw-color-rgb :red (first color) :green (second color) :blue (third color))
+  (let ((color (ground-tint color)))
+    (lightfast:draw-color-rgb :red (first color) :green (second color) :blue (third color)))
   nil)
 
 (-> paint-fill (integer integer &key (:width integer) (:height integer) (:color (or null list))) null)

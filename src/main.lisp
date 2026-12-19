@@ -83,9 +83,9 @@
   "Show the window requested by LAUNCH and run the event loop until the window is closed."
   (lightfast:load-library)
   (lightfast:enable-thread-wakeups)
-  (theme-install)
   (unless (or (launch-demo-p launch) (launch-shot launch))
     (setf *preferences-pathname* (preferences-default-pathname)))
+  (theme-install)
   (let* ((queue     (make-ui-queue :wakeup #'lightfast:awake))
          (workbench (make-instance 'workbench :launch launch :world (launch-world launch) :queue queue))
          (started   (get-internal-real-time)))

@@ -595,6 +595,15 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
                             (lightfast:consume-event))))
     (list editor filter query)))
 
+(-> window-toggle-theme (workbench) null)
+(defun window-toggle-theme (workbench)
+  "Switch between light and dark colors and save the preference."
+  (theme-apply (not *theme-dark-p*))
+  (setf (preference ':dark-theme) *theme-dark-p*)
+  (lightfast:redraw (workbench-window workbench))
+  (workbench-redraw workbench)
+  nil)
+
 (-> window--make-system-menu (workbench t) null)
 (defun window--make-system-menu (workbench window)
   "Add the menus of the application to the menu bar of the system. Only macOS has such a menu bar. On other systems, the menu bar is hidden."
@@ -623,6 +632,8 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
                 (lambda () (workbench-show-overlay workbench ':commands)))
           (item "View/Settings…" (command #\,)
                 (lambda () (workbench-show-overlay workbench ':settings)))
+          (item "View/Toggle dark theme" 0
+                (lambda () (window-toggle-theme workbench)))
           (item "View/Newest output" 0
                 (lambda ()
                   (document-scroll-to-end (workbench-document workbench))

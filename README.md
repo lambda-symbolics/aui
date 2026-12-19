@@ -56,6 +56,10 @@ Use the usual Autolith options. Commands such as `aui auth` run in the terminal.
 To start AUI from Autolith, run `autolith client -- aui --client`.
 Use `--client` to read the private endpoint from standard input.
 
+Choose **Use dark theme** from the channel menu (`…`) to switch colors. Choose
+**Use light theme** to switch back. The choice is saved between runs. Light is
+the default theme.
+
 ## Keys
 
 | Key | Action |
