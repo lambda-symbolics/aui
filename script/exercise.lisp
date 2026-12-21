@@ -634,7 +634,7 @@
           (save-window-picture (workbench-window workbench)
                                (namestring (merge-pathnames "native-notices.png" (uiop:ensure-directory-pathname directory))))))
       (let* ((entry  (first (native-transcript-entries
-                             '((:id "typed-document" :kind :notice
+                             '((:id "typed-document" :kind :output
                                 :data (:format :document :level :info :subject :status
                                        :blocks ((:heading "Channel status")
                                                 (:fields (("Model" (:kind :model :text "mock-1"))
@@ -654,6 +654,61 @@
         (alexandria:when-let ((directory (uiop:getenvp "AUI_EXERCISE_SHOTS")))
           (save-window-picture (workbench-window workbench)
                                (namestring (merge-pathnames "typed-document.png" (uiop:ensure-directory-pathname directory))))))
+      ;; Long catalogues open as structured documents, and progress appears while idle.
+      (let* ((data  (list :format ':document :blocks
+                          (list '(:heading "Skills")
+                                (list ':list
+                                      (loop for index from 1 to 10
+                                            collect (list :text   (list (list :kind ':code :text (format nil "skill-~D" index))
+                                                                        " " (list :kind ':path :text (format nil "~~/.config/autolith/skills/skill-~D/SKILL.md" index)))
+                                                          :detail "A description of the skill and the task it applies to."))))))
+             (entry (first (native-transcript-entries (list (list :id "skills-document" :kind ':output :data data))))))
+        (transcript-append transcript entry)
+        (document-scroll-to-entry document entry)
+        (exercise--draw workbench)
+        (exercise-expect "a long catalogue starts collapsed"
+                         (and (not (entry-expanded-p entry))
+                              (exercise--region workbench (list ':entry (entry-identifier entry)))))
+        (exercise--click workbench (list ':entry (entry-identifier entry)))
+        (workbench--native-state workbench '(:annealing-progress (:phase "review" :completed 1 :total 2 :status :running)))
+        (exercise--draw workbench)
+        (document-scroll-to-entry document entry)
+        (exercise--draw workbench)
+        (exercise-expect "opening a catalogue reveals structured content"
+                         (and (entry-expanded-p entry)
+                              (> (length (box-block-children (second (document--entry-blocks document entry)))) 10)))
+        (alexandria:when-let ((directory (uiop:getenvp "AUI_EXERCISE_SHOTS")))
+          (dolist (dark-p '(nil t))
+            (theme-apply dark-p)
+            (exercise--draw workbench)
+            (save-window-picture (workbench-window workbench)
+                                 (namestring (merge-pathnames (if dark-p "skills-annealing-dark.png" "skills-annealing.png")
+                                                             (uiop:ensure-directory-pathname directory)))))
+          (theme-apply nil))
+        (exercise--click workbench (list ':entry (entry-identifier entry)))
+        (workbench--native-state workbench '(:annealing-progress nil))
+        (exercise--draw workbench)
+        (exercise-expect "the catalogue closes and finished annealing clears the status"
+                         (and (not (entry-expanded-p entry))
+                              (null (portable-get (workbench-state workbench) "annealingProgress")))))
+      (let ((entries (native-transcript-entries
+                      '((:id "named-reply" :kind :message :data (:role :assistant :author "bridge-port" :text "The skills catalogue is ready."))
+                        (:id "annealing-result" :kind :notice
+                         :data (:format :document :subject :annealing
+                                :blocks ((:paragraph ((:kind :title :text "annealing") " " (:kind :detail :text "1 change, 3 traces reviewed")))
+                                         (:fields (("modified" "procedure build-check"))))))))))
+        (dolist (entry entries) (transcript-append transcript entry))
+        (exercise--draw workbench)
+        (document-scroll-to-entry document (first entries))
+        (exercise--draw workbench)
+        (alexandria:when-let ((directory (uiop:getenvp "AUI_EXERCISE_SHOTS")))
+          (dolist (dark-p '(nil t))
+            (theme-apply dark-p)
+            (exercise--draw workbench)
+            (save-window-picture (workbench-window workbench)
+                                 (namestring (merge-pathnames (if dark-p "agent-annealing-result-dark.png" "agent-annealing-result.png")
+                                                             (uiop:ensure-directory-pathname directory)))))
+          (theme-apply nil)))
       (exercise-expect "no failure was reported" (null (workbench-notice workbench)))))
   *exercise-failures*)
 

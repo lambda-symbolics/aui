@@ -21,7 +21,7 @@
                                              (:code :language :lisp :text "(+ 19 23)")
                                              (:markdown "**Details**")
                                              (:meter :label "Cache" :value 42 :maximum 100 :note "tokens"))))
-         (entry                   (first (native-transcript-entries (list (list :id "document" :kind ':notice :data data)))))
+         (entry                   (first (native-transcript-entries (list (list :id "document" :kind ':output :data data)))))
          (blocks                  (entry-blocks entry nil))
          (paragraph               (text-block-paragraph (second blocks)))
          (link                    (find-if #'span-link (paragraph-spans paragraph))))
@@ -37,6 +37,28 @@
     (fiveam:is (functionp (span-link link)))
     (funcall (span-link link))
     (fiveam:is (equal "(status)" inserted))))
+
+(fiveam:test long-reports-open-with-complete-selectable-content
+  "Test that long command results and notices expand without losing their text."
+  (let* ((text (format nil "Report~%~{~A~%~}" (loop repeat 20 collect "one item")))
+         (data (list :format ':document :blocks (list (list ':paragraph text)))))
+    (dolist (entry (list (make-instance 'output-entry :text text)
+                         (make-instance 'notice-entry :text text :heading "(report)")
+                         (first (native-transcript-entries (list (list :id "r" :kind ':output :data data))))))
+      (let* ((toggle (lambda () (setf (entry-expanded-p entry) (not (entry-expanded-p entry)))))
+             (closed (entry-blocks entry toggle))
+             (row    (first (last closed))))
+        (fiveam:is (typep row 'row-block))
+        (funcall (row-block-action row))
+        (let ((opened (entry-blocks entry toggle)))
+          (when (and (typep entry 'notice-entry) (notice-entry-heading entry))
+            (fiveam:is (equal (notice-entry-heading entry) (paragraph-text (text-block-paragraph (first opened))))))
+          (fiveam:is (search (string-right-trim '(#\Newline) text)
+                             (format nil "~{~A~}" (mapcar (lambda (leaf) (paragraph-text (first leaf)))
+                                                         (block-leaves (first (last opened))))))))
+        (funcall (row-block-action row))
+        (fiveam:is (= (length closed) (length (entry-blocks entry toggle))))))))
+
 (fiveam:test follow-only-complete-mentions-in-prose
   (let* ((target                 nil)
          (*prose-mention-opener* (lambda (id) (setf target id)))

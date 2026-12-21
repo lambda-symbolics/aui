@@ -61,7 +61,7 @@
                   :arguments  (list (cons "forms"
                                           (list "(let ((suffix (if (uiop:os-macosx-p) \"dylib\" \"so\"))) (format nil \"build/liblightfast.~A\" suffix))")))
                   :output     "\"build/liblightfast.so\"")
-   (make-instance 'assistant-entry :text *demo-answer*)
+   (make-instance 'assistant-entry :author "bridge-port" :text *demo-answer*)
    (make-instance 'output-entry
                   :invocation "(status)"
                   :text       (format nil "autolith v~A~%  model           gpt-6.1-sol (effort high)~%  workspace       ~~/common-lisp/lightfast/~%  context         40.1K of 272.0K used (15%), compacts at 80%"

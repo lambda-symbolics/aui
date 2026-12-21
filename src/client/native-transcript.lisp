@@ -171,7 +171,8 @@
   (setf (getf properties :mentions) (getf data :mentions))
   (case (getf data :role)
     (:assistant
-     (apply #'make-instance 'assistant-entry :text text :streaming-p (getf data :active-p) properties))
+     (apply #'make-instance 'assistant-entry :text text :author (getf data :author)
+            :streaming-p (getf data :active-p) properties))
     (:user
      (let* ((delivery (getf data :delivery))
             (channel  (if (eq delivery ':notice) (getf data :source-channel-id) (getf data :channel-id)))
@@ -200,6 +201,9 @@
        (apply #'make-instance 'output-entry :invocation text :format ':lisp properties))
       (:output
        (cond
+          ((eq (getf data :format) ':document)
+           (apply #'make-instance 'notice-entry :text text :document data
+                  :tone (native-transcript--notice-tone data) properties))
          ((member name '("handoff" "no-values" "aborted" "error") :test #'equal)
           (apply #'make-instance 'notice-entry :text text
                  :tone                               (cond

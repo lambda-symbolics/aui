@@ -83,6 +83,12 @@ Messages from other channels have a sender.")
     :accessor      assistant-entry-text
     :type          string
     :documentation "The prose of the agent as Markdown. The text grows while it streams.")
+   (author
+    :initarg       :author
+    :initform      nil
+    :accessor      assistant-entry-author
+    :type          (or null string)
+    :documentation "The name of the agent who wrote the answer, or NIL if unavailable.")
    (streaming-p
     :initarg       :streaming-p
     :initform      nil

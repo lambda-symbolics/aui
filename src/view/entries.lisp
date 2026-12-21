@@ -185,7 +185,9 @@ after the settled part is typeset again."
                       (prose-blocks (assistant-entry-text entry) :mentions (entry-mentions entry))))))
     (when blocks
       (setf (block-margin-top (first blocks)) (max 8 (block-margin-top (first blocks)))))
-    blocks))
+    (cons (make-text-block (spans (or (assistant-entry-author entry) "agent"))
+                           :style (text-style ':heading-2) :margin-top 16 :margin-bottom 4)
+          blocks)))
 
 (defmethod entry-blocks ((entry reasoning-entry) toggle)
   "Draw the reasoning of the agent as a closed row. The reasoning is shown in small italics in the opened row."
@@ -642,8 +644,56 @@ The arguments and the result are shown in the opened row. A plan update is drawn
                :from-end t)
       ""))
 
+(-> entries--long-output-p (string) boolean)
+(defun entries--long-output-p (text)
+  "Return true if TEXT needs a collapsed preview."
+  (or (> (length text) 1200) (> (count #\Newline text) 8)))
+
+(-> entries--report-blocks (notice-entry (or null function)) list)
+(defun entries--report-blocks (entry toggle)
+  "Return a collapsible report with styled, selectable content when opened."
+  (let* ((text       (notice-entry-text entry))
+         (end        (min 160 (or (position #\Newline text) (length text))))
+         (expanded-p (entry-expanded-p entry))
+         (color      (case (notice-entry-tone entry)
+                       (:failure
+                        *red*)
+                       (:warning
+                        *amber*)
+                       (:success
+                        *green*)))
+         (row        (make-instance 'row-block
+                                    :identifier (list ':entry (entry-identifier entry))
+                                    :mark       (if expanded-p ':open ':closed)
+                                    :mark-color color
+                                    :title      nil
+                                    :paragraph  (make-paragraph (notice-document-spans entry :end end :color color)
+                                                                :style (text-style ':label-bold))
+                                    :trailing   (format nil "~D lines" (1+ (count #\Newline text)))
+                                    :style      (text-style ':label)
+                                    :action     toggle :margin-top 8)))
+    (append (when (notice-entry-heading entry)
+              (list (make-text-block (spans (notice-entry-heading entry))
+                                     :style (text-style ':label-bold) :indent 28 :margin-top 4)))
+            (list row)
+          (when expanded-p
+            (list (make-instance 'box-block :frame-p nil :padding-x 28 :padding-y 4
+                                 :children (append
+                                            (if (notice-entry-document entry)
+                                                (notice-document-blocks entry)
+                                                (list (make-text-block (notice-document-spans entry :color color)
+                                                                       :style (text-style ':label))))
+                                            (when (notice-entry-body entry)
+                                              (list (make-text-block (spans (text-clean (notice-entry-body entry)))
+                                                                     :style (text-style ':small))))
+                                            (when (notice-entry-detail entry)
+                                              (list (entries--output-block (notice-entry-detail entry))))
+                                            (entries--shell-stream-blocks (notice-entry-shell-details entry)))))))))
+
 (defmethod entry-blocks ((entry notice-entry) toggle)
   "Draw the statement and any supporting text. Open longer detail on a click."
+  (when (entries--long-output-p (notice-entry-text entry))
+    (return-from entry-blocks (entries--report-blocks entry toggle)))
   (when (notice-entry-document entry)
     (return-from entry-blocks (notice-document-blocks entry)))
   (let* ((tone       (notice-entry-tone entry))
@@ -725,13 +775,25 @@ The arguments and the result are shown in the opened row. A plan update is drawn
                          :margin-top 4))))
 
 (defmethod entry-blocks ((entry output-entry) toggle)
-  "Draw selectable command output under its invocation."
-  (declare (ignore toggle))
-  (list (entries--output-block (output-entry-text entry)
-                               :spans (when (eq (output-entry-format entry) ':lisp)
-                                        (loop for (role . text) in (source-highlight (output-entry-text entry) :language "lisp")
-                                              collect (make-span text (code-role-style role))))
-                                :label (output-entry-invocation entry) :margin-top 8)))
+  "Draw selectable command output, with long results collapsed by default."
+  (let* ((text       (output-entry-text entry))
+         (long-p     (entries--long-output-p text))
+         (expanded-p (entry-expanded-p entry)))
+    (append
+     (when long-p
+       (list (make-instance 'row-block
+                            :identifier (list ':entry (entry-identifier entry))
+                            :mark       (if expanded-p ':open ':closed)
+                            :title      (spans (or (output-entry-invocation entry) "Output"))
+                            :trailing   (format nil "~D lines" (1+ (count #\Newline text)))
+                            :style      (text-style ':label)
+                            :action     toggle :margin-top 8)))
+     (when (or (not long-p) expanded-p)
+       (list (entries--output-block text
+                                    :spans (when (eq (output-entry-format entry) ':lisp)
+                                             (loop for (role . part) in (source-highlight text :language "lisp")
+                                                   collect (make-span part (code-role-style role))))
+                                    :label (unless long-p (output-entry-invocation entry)) :margin-top 8))))))
 
 (defmethod entry-blocks ((entry marker-entry) toggle)
   "Draw the marker as a rule across the column, with the label of the marker."

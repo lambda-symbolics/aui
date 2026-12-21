@@ -352,6 +352,18 @@ Context counts estimated by Autolith start with a tilde."
                                          estimated-p used limit estimated-p))
           (setf right (- bar-x 14)))))
     (cond
+      ((portable-get (workbench-state workbench) "annealingProgress")
+       (let* ((progress (portable-get (workbench-state workbench) "annealingProgress"))
+              (phase    (portable-get progress "phase" "review"))
+              (done     (portable-get progress "completed" 0))
+              (total    (portable-get progress "total" 0)))
+         (setf (stage-animating-p stage) t)
+         (paint-spinner x (+ y (floor (- height 14) 2)) :size 14 :phase (stage-phase stage) :color *amber*)
+         (paint-text-in (format nil "annealing: ~A~@[ (~D%)~]" phase
+                                (when (and (realp total) (plusp total) (realp done))
+                                  (round (* 100 (min 1 (/ done total))))))
+                        (text-style ':meta :color *amber*)
+                        :x (+ x 22) :y y :width (max 0 (- right x 22)) :height height)))
       ((workbench-working-p workbench)
        (setf (stage-animating-p stage) t)
        (paint-spinner x (+ y (floor (- height 14) 2)) :size 14 :phase (stage-phase stage) :color *green*)

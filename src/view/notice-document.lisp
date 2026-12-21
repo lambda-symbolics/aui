@@ -13,13 +13,17 @@
      (text-style ':label :color *red*))
     ((:success)
      (text-style ':label :color *green*))
-    ((:notice :warning :tool :command-tool)
+    ((:notice :warning :tool :command-tool :annealing-notice :compaction-label)
      (text-style ':label :color *amber*))
-    ((:code :path :command :identifier :model :effort :channel :agent :snippet :keyword :string :escape :number :reference :link :plan-active)
+    ((:code :agent-name :child-name)
+     (text-style ':label-bold :color *blue*))
+    ((:path)
+     (text-style ':meta :color *blue*))
+    ((:command :identifier :model :effort :channel :agent :snippet :keyword :string :escape :number :reference :link :plan-active)
      (text-style ':label :color *blue*))
     ((:function :type)
      (text-style ':label :color *plum*))
-    ((:label :heading :emphasis :product :command-id)
+    ((:label :heading :title :emphasis :product :command-id)
      (text-style ':label-bold :color color))
     (otherwise
      nil)))
@@ -49,8 +53,8 @@
     ((stringp (getf link :url))
      (getf link :url))))
 
-(-> notice-document-spans (notice-entry &key (:color (or null list))) list)
-(defun notice-document-spans (entry &key color)
+(-> notice-document-spans (notice-entry &key (:color (or null list)) (:end (or null integer))) list)
+(defun notice-document-spans (entry &key color end)
   "Return styled spans of ENTRY without interpreting its plain text as Markdown."
   (let* ((text   (notice-entry-text entry))
          (length (length text))
@@ -58,10 +62,12 @@
                                 (notice-entry-ranges entry)))
          (links  (remove-if-not (lambda (range) (notice-document--valid-range-p range length))
                                 (notice-entry-links entry)))
+         (limit  (min length (or end length)))
          (bounds (sort (remove-duplicates
-                        (append (list 0 length)
+                        (append (list 0 limit)
                                 (loop for range in (append ranges links)
-                                      append (list (getf range :start) (getf range :end)))))
+                                      append (remove-if (lambda (bound) (> bound limit))
+                                                        (list (getf range :start) (getf range :end))))))
                        #'<)))
     (loop for (start end) on bounds while end
           for range = (find-if (lambda (range) (<= (getf range :start) start (1- (getf range :end)))) ranges :from-end t)
@@ -100,7 +106,7 @@
 (-> notice-document--text-block (t &key (:heading-p boolean) (:marker (or null string))) text-block)
 (defun notice-document--text-block (text &key heading-p marker)
   "Return a wrapped block of inline TEXT, optionally with a heading face or MARKER."
-  (let ((style (text-style (if heading-p ':label-bold ':label) :color *notice-document-color*)))
+  (let ((style (text-style (if heading-p ':heading-2 ':label) :color *notice-document-color*)))
     (make-text-block (notice-document--inline text :style style)
                      :style style :marker marker :indent (if marker 18 0)
                      :margin-top (if heading-p 12 4) :margin-bottom 4)))
@@ -147,8 +153,10 @@
                                   (autolith::document-inline-parts (getf item :text)))
                           :marker "·"))
                    (when (getf item :detail)
-                     (list (make-text-block (notice-document--inline (getf item :detail))
-                                            :style (text-style ':label) :indent 18 :margin-bottom 4))))))
+                      (list (make-instance 'box-block :frame-p nil :padding-x 18 :padding-y 2
+                                           :children (list (make-text-block (notice-document--inline (getf item :detail)
+                                                                                                     :style (text-style ':small))
+                                                                            :style (text-style ':small) :margin-bottom 8))))))))
     (:code
      (let* ((fields   (rest block))
             (language (string-downcase (getf fields :language ':plain)))
