@@ -15,13 +15,23 @@ printf '%s\n' "$autolith_identity" > "$root/build/failed"
 aui_build_bridge
 # Save beside the current image, then replace it only after a successful build.
 rm -f "$root/build/aui.new"
-"$root/script/lisp" \
-  --eval '(handler-bind ((warning (function muffle-warning))) (asdf:load-system :aui))' \
-  >"$root/build/build.log" 2>&1 || { tail -40 "$root/build/build.log" >&2; exit 1; }
-AUI_HEAP=1GB "$root/script/lisp" \
-  --eval '(handler-bind ((warning (function muffle-warning))) (asdf:load-system :aui))' \
-  --eval '(aui::save-image (uiop:native-namestring (merge-pathnames "build/aui.new" (asdf:system-source-directory :aui))))' \
-  >>"$root/build/build.log" 2>&1 || { tail -40 "$root/build/build.log" >&2; exit 1; }
+build_error=$root/build/build.error
+rm -f "$build_error"
+aui_report_build_failure() {
+  if [[ -s "$build_error" ]]; then
+    cat "$build_error" >&2
+  else
+    head -20 "$root/build/build.log" >&2
+  fi
+  printf 'See the full build log at %s/build/build.log\n' "$root" >&2
+  exit 1
+}
+AUI_BUILD_ERROR="$build_error" AUI_BUILD_IMAGE= "$root/script/lisp" \
+  --load "$root/script/build-load.lisp" \
+  >"$root/build/build.log" 2>&1 || aui_report_build_failure
+AUI_BUILD_ERROR="$build_error" AUI_BUILD_IMAGE=1 AUI_HEAP=1GB "$root/script/lisp" \
+  --load "$root/script/build-load.lisp" \
+  >>"$root/build/build.log" 2>&1 || aui_report_build_failure
 if [[ ! -x "$root/build/aui.new" ]]; then
   tail -40 "$root/build/build.log" >&2
   echo "The image was not saved." >&2
