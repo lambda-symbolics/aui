@@ -10,14 +10,18 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Autolith v0.76.0 predates the native channel service.
-  AUTOLITH_SOURCE_REF: 627e43c0c5b7f7cabb054b9c1518b6ffdd2c8071
+  AUTOLITH_SOURCE_REF: 2bb02666cacb256566698ebe9068259bb6551f98
+  AUTOLITH_RELEASE_TAG: v0.77.7
 
 jobs:
   macos:
-    name: macOS arm64, Autolith from source
+    name: macOS arm64, Autolith from ${{ matrix.installation }}
     runs-on: macos-15
     timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        installation: [source, release]
     env:
       AUI_AUTOLITH_ROOT: ${{ github.workspace }}/autolith
       AUI_LIGHTFAST_ROOT: ${{ github.workspace }}/lightfast
@@ -27,6 +31,7 @@ jobs:
           path: aui
 
       - uses: actions/checkout@v5
+        if: matrix.installation == 'source'
         with:
           repository: lambda-symbolics/autolith
           ref: ${{ env.AUTOLITH_SOURCE_REF }}
@@ -46,21 +51,44 @@ jobs:
 
       # Recompile against the OpenSSL libraries on this runner.
       - name: Install Quicklisp
+        if: matrix.installation == 'source'
         run: |
           curl --fail --location --retry 3 --output quicklisp.lisp https://beta.quicklisp.org/quicklisp.lisp
           sbcl --non-interactive --load quicklisp.lisp --eval '(quicklisp-quickstart:install)'
 
       - name: Bootstrap Autolith
+        if: matrix.installation == 'source'
         run: |
           cd autolith
           ./script/bootstrap
           ./bin/autolith --version
+
+      - name: Install the Autolith release
+        if: matrix.installation == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive="autolith-${AUTOLITH_RELEASE_TAG}-arm64-darwin.tar.gz"
+          directory="$RUNNER_TEMP/autolith-release"
+          mkdir -p "$directory" autolith
+          gh release download "$AUTOLITH_RELEASE_TAG" --repo lambda-symbolics/autolith \
+            --pattern "$archive" --pattern "$archive.sha256" --dir "$directory"
+          (cd "$directory" && shasum -a 256 -c "$archive.sha256")
+          tar -xzf "$directory/$archive" -C autolith --strip-components=1
+          cat autolith/RELEASE
+          autolith/runtime/bin/sbcl --version
 
       - name: Build AUI
         run: |
           cd aui
           script/build
           ls -la build/aui
+
+      - name: Prepare the installed runtime
+        if: matrix.installation == 'release'
+        run: |
+          set -o pipefail
+          autolith/bin/autolith --version 2>&1 | tee aui/build/release-runtime.log
 
       - name: Run the tests
         run: |
@@ -86,6 +114,7 @@ jobs:
           ls -la pictures
 
       - name: Exercise live turns
+        if: matrix.installation == 'source'
         timeout-minutes: 25
         env:
           AUI_EXERCISE_SHOTS: ${{ github.workspace }}/aui/pictures/live
@@ -94,12 +123,14 @@ jobs:
           mkdir -p pictures/live
           script/exercise-live
 
-      - name: Keep the pictures
+      - name: Keep the pictures and build logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: aui-macos-pictures
+          name: aui-macos-${{ matrix.installation }}
           path: |
             aui/pictures
             aui/build/build.log
+            aui/build/build.error
+            aui/build/release-runtime.log
           if-no-files-found: warn
