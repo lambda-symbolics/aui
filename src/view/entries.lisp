@@ -109,52 +109,44 @@ The text is Markdown, and the line breaks in it are kept."
                  (block-margin-bottom (first (last blocks))) 0))
          blocks)))))
 
-(-> entries--participant-blocks (user-entry list) list)
-(defun entries--participant-blocks (entry body)
-  "Return the blocks of the message ENTRY from another participant.
-
-The blocks are the name of the sender in large letters, BODY, and a button that
-leads to the channel the message came from."
-  (let ((origin (user-entry-origin entry))
-        (opener *entry-channel-opener*)
-        (name   (text-style ':heading-2)))
-    (list (make-instance
-           'box-block
-           :children      (append
-                           (list (make-text-block (spans (list (user-entry-sender entry) name))
-                                                  :style name :margin-bottom 4))
-                           (when origin
-                             (list (make-text-block (spans (channel-display-name origin))
-                                                    :style (text-style ':meta) :margin-bottom 4)))
-                           body
-                           (when (and origin opener)
-                             (list (make-instance 'button-block
-                                                  :identifier (list ':entry-channel (entry-identifier entry))
-                                                  :label      (format nil "go to ~A" (channel-display-name origin))
-                                                  :action     (lambda () (funcall opener origin))
-                                                  :margin-top 10))))
-           :frame-p       nil
-           :padding-x     0
-           :padding-y     0
-           :margin-top    22
-           :margin-bottom 22))))
+(-> entries--participant-blocks (user-entry function) list)
+(defun entries--participant-blocks (entry toggle)
+  "Return a closed message row with the sender and a preview. Open messages contain the full Markdown body."
+  (let* ((origin     (user-entry-origin entry))
+         (opener     *entry-channel-opener*)
+         (expanded-p (entry-expanded-p entry))
+         (row        (make-instance 'row-block
+                                    :identifier (list ':entry (entry-identifier entry))
+                                    :mark       (if expanded-p ':open ':closed)
+                                    :title      (list (make-span (user-entry-sender entry) (text-style ':label-bold))
+                                                      (make-span (format nil "  ~A" (entries--one-line (user-entry-text entry))) nil))
+                                    :trailing   (and origin (channel-display-name origin))
+                                    :style      (text-style ':label)
+                                    :action     toggle :margin-top 12 :margin-bottom 6)))
+    (cons row
+          (when expanded-p
+            (list (make-instance 'box-block
+                                 :frame-p nil :padding-x 28 :padding-y 4 :margin-bottom 12
+                                 :children (append (entries--message-body entry)
+                                                   (when (and origin opener)
+                                                     (list (make-instance 'button-block
+                                                                          :identifier (list ':entry-channel (entry-identifier entry))
+                                                                          :label      (format nil "Go to ~A" (channel-display-name origin))
+                                                                          :action     (lambda () (funcall opener origin))
+                                                                          :margin-top 10))))))))))
 
 (defmethod entry-blocks ((entry user-entry) toggle)
-  "Draw a message from the person in a framed box at the right.
-
-Draw a message from another participant at the left without a frame, under the name of the sender."
-  (declare (ignore toggle))
-  (let ((body (entries--message-body entry)))
-    (if (user-entry-sender entry)
-        (entries--participant-blocks entry body)
-        (list (make-instance 'box-block
-                             :children      (or body (list (make-text-block (list (make-span "" nil)))))
-                             :align         ':right
-                             :fraction      85/100
-                             :padding-x     16
-                             :padding-y     10
-                             :margin-top    22
-                             :margin-bottom 22)))))
+  "Draw personal messages at the right and messages from other participants as collapsible rows."
+  (if (user-entry-sender entry)
+      (entries--participant-blocks entry toggle)
+      (list (make-instance 'box-block
+                           :children      (or (entries--message-body entry) (list (make-text-block (list (make-span "" nil)))))
+                           :align         ':right
+                           :fraction      85/100
+                           :padding-x     16
+                           :padding-y     10
+                           :margin-top    22
+                           :margin-bottom 22))))
 
 (defvar *answers-under-way* (make-hash-table :test #'eq :weakness ':key)
   "A table of the answers that are still streaming. The value for each answer is (END . BLOCKS).
@@ -466,21 +458,52 @@ Removed lines are red and added lines are green."
             (format out "~%~A~A" (if (equal (first pair) "content") "" (format nil "~A: " (first pair)))
                     (entries--value-text (rest pair)))))))))
 
+(-> entries--patch-summary (string) string)
+(defun entries--patch-summary (patch)
+  "Return the counts of added and removed lines in PATCH."
+  (let ((added 0) (removed 0) (hunk-p nil))
+    (dolist (line (markdown-lines patch))
+      (when (plusp (length line))
+        (case (char line 0)
+          (#\@
+           (setf hunk-p t))
+          (#\+
+           (when hunk-p (incf added)))
+          (#\-
+           (when hunk-p (incf removed))))))
+    (format nil "+~D −~D" added removed)))
+
+(-> entries--patch-blocks (tool-entry string) list)
+(defun entries--patch-blocks (entry patch)
+  "Return an unframed diff and an action to copy the complete patch."
+  (let ((body (with-input-from-string (stream patch)
+                (read-line stream nil)
+                (read-line stream nil)
+                (uiop:slurp-stream-string stream))))
+    (list (make-instance 'box-block
+                         :frame-p nil :padding-x 28 :padding-y 4 :margin-bottom 8
+                         :children (list (make-instance 'text-block
+                                                        :paragraph (make-paragraph
+                                                                    (patch-spans body :pathname (highlight-resource-path (entries--argument entry "uri")))
+                                                                    :style (text-style ':code) :wrap ':anywhere :hanging 18))
+                                         (make-instance 'button-block
+                                                        :identifier (list ':copy-diff (entry-identifier entry))
+                                                        :label "Copy diff" :margin-top 6
+                                                        :action     (lambda () (lightfast:copy-text patch))))))))
+
 (-> entries--resource-edit-blocks (tool-entry boolean) list)
 (defun entries--resource-edit-blocks (entry expanded-p)
-  "Draw a compact patch inline and the full change when the file row is opened."
+  "Return edit details only when the file row is open. Completed edits contain an unframed diff."
   (let* ((patch      (tool-entry-patch entry))
          (output     (tool-entry-output entry))
          (details    (getf (tool-entry-details entry) :resource-edit))
          (operations (entries--argument entry "operations")))
-    (cond ((and (eq (tool-entry-status entry) ':completed) (stringp patch))
-           (let ((text (if expanded-p patch (entries--preview patch :lines *diff-preview-lines*))))
-             (append (list (make-code-block text :spans   (patch-spans text :pathname (highlight-resource-path (entries--argument entry "uri")))
-                                           :margin-bottom 8))
-                     (when (and expanded-p output (getf details :delimiter-warning-p))
-                       (entries--result-blocks entry output)))))
-          ((not expanded-p)
+    (cond ((not expanded-p)
            nil)
+          ((and (eq (tool-entry-status entry) ':completed) (stringp patch))
+           (append (entries--patch-blocks entry patch)
+                   (when (and output (getf details :delimiter-warning-p))
+                     (entries--result-blocks entry output))))
           ((and (eq (tool-entry-status entry) ':failed) output)
            (entries--result-blocks entry output))
           (t
@@ -622,7 +645,10 @@ The arguments and the result are shown in the opened row. A plan update is drawn
                                                      nil)
                                                     (t
                                                      (entries--preview-spans entry))))
-                          :trailing   (and seconds (entries--duration seconds))
+                          :trailing   (let ((change (and (equal (tool-entry-name entry) "resource.edit")
+                                                         (tool-entry-patch entry)
+                                                         (entries--patch-summary (tool-entry-patch entry)))))
+                                        (format nil "~@[~A~]~@[  ~A~]" change (and seconds (entries--duration seconds))))
                           :style      (text-style ':label)
                           :action     toggle)))
           (cond ((equal (tool-entry-name entry) "resource.edit")

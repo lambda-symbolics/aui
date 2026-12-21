@@ -129,6 +129,7 @@
   (let ((transcript (document-transcript document)))
     (entry-blocks entry
                   (lambda (&optional details-p)
+                    (setf (document-following-p document) nil)
                     (if details-p
                         (setf (tool-entry-show-details-p entry) (not (tool-entry-show-details-p entry)))
                         (setf (entry-expanded-p entry) (not (entry-expanded-p entry))))

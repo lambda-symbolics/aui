@@ -211,6 +211,50 @@ The estimated height of an entry is equal to the real height."
     (fiveam:is (search "omitted" preview))
     (fiveam:is (< (length preview) (length message)))))
 
+(fiveam:test file-edit-disclosure-keeps-long-lines-out-of-the-closed-row
+  "Test that a long edit opens completely and closes through the document action."
+  (let* ((body       (format nil "@@ -1,1 +1,1 @@~%-~A~%+~A~%" (make-string 5000 :initial-element #\a) (make-string 5000 :initial-element #\b)))
+         (patch      (format nil "--- workspace:notes.txt~%+++ workspace:notes.txt~%~A" body))
+         (entry      (make-instance 'tool-entry :name "resource.edit" :status ':completed :patch patch
+                                    :arguments '(("uri" . "workspace:notes.txt"))))
+         (transcript (make-transcript))
+         (document   (make-document transcript)))
+    (transcript-append transcript entry)
+    (let ((closed (document--entry-blocks document entry)))
+      (fiveam:is (= 1 (length closed)))
+      (fiveam:is (search "+1 −1" (row-block-trailing (first closed))))
+      (funcall (row-block-action (first closed)))
+      (fiveam:is (not (document-following-p document)))
+      (let* ((opened (document--entry-blocks document entry))
+             (detail (second opened)))
+        (fiveam:is (entry-expanded-p entry))
+        (fiveam:is (equal body (paragraph-text (first (first (block-leaves detail))))))
+        (funcall (row-block-action (first opened))))
+      (fiveam:is (= 1 (length (document--entry-blocks document entry))))
+      (fiveam:is (equal patch (tool-entry-patch entry))))))
+
+(fiveam:test incoming-messages-open-with-full-markdown
+  "Test that a participant message opens with its code and links, then closes."
+  (let* ((text       (format nil "## Review~%~%Use **the full message** and [the notes](https://example.org).~%~%```lisp~%(+ 20 22)~%```~%~%All details are here."))
+         (entry      (make-instance 'user-entry :sender "review" :origin "channel-a" :text text))
+         (transcript (make-transcript))
+         (document   (make-document transcript)))
+    (transcript-append transcript entry)
+    (let ((closed (document--entry-blocks document entry)))
+      (fiveam:is (= 1 (length closed)))
+      (funcall (row-block-action (first closed)))
+      (let* ((opened (document--entry-blocks document entry))
+             (blocks (box-block-children (second opened)))
+             (code   (find-if (lambda (block) (typep block 'code-block)) blocks)))
+        (fiveam:is (equal "(+ 20 22)" (paragraph-text (code-block-paragraph code))))
+        (fiveam:is (some (lambda (block)
+                          (some (lambda (leaf)
+                                  (find "https://example.org" (paragraph-spans (first leaf)) :key #'span-link :test #'equal))
+                                (block-leaves block))) blocks))
+        (fiveam:is (equal "All details are here." (paragraph-text (text-block-paragraph (first (last blocks))))))
+        (funcall (row-block-action (first opened))))
+      (fiveam:is (= 1 (length (document--entry-blocks document entry)))))))
+
 (fiveam:test edited-source-has-syntax-inside-the-diff-gutters
   (let* ((patch (format nil "--- workspace:x.lisp~%+++ workspace:x.lisp~%@@ -1,1 +1,2 @@~%-(defun old () 1)~%+(defun new ()~%+  2)~%"))
          (parts (patch-spans patch :pathname "x.lisp")))

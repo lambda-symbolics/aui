@@ -263,15 +263,22 @@
                                      (mapcar #'choice-label (overlay-choices (workbench-overlay workbench))))))
         (workbench-show-overlay workbench nil)
         (setf (workbench-models workbench) models))
-      ;; A message from another agent has a link to the channel of that agent.
+      ;; Open a message from another agent and follow the link to its channel.
       (let ((message (find-if (lambda (entry)
-                                (and (typep entry 'user-entry) (user-entry-sender entry)))
-                              (transcript-entries transcript))))
-        (document-scroll-to-end document)
+                               (and (typep entry 'user-entry) (user-entry-sender entry)))
+                             (transcript-entries transcript))))
+        (document-scroll-to-entry document message)
         (exercise--draw workbench)
-        (exercise-expect "a message from another agent has a link to the channel of the sender"
-                         (and message
-                              (exercise--region workbench (list ':entry-channel (entry-identifier message))))))
+        (exercise-expect "clicking an agent message opens it"
+                         (and (exercise--click workbench (list ':entry (entry-identifier message)))
+                              (entry-expanded-p message)))
+        (document-scroll-to-entry document message)
+        (exercise--draw workbench)
+        (exercise-expect "an open agent message has a link to the channel of the sender"
+                         (exercise--region workbench (list ':entry-channel (entry-identifier message))))
+        (exercise-expect "clicking an agent message closes it"
+                         (and (exercise--click workbench (list ':entry (entry-identifier message)))
+                              (not (entry-expanded-p message)))))
       ;; The files linked by an answer.
       (let* ((directory (uiop:ensure-directory-pathname
                          (format nil "~Aaui-exercise-~D/" (uiop:temporary-directory) (random 1000000))))
@@ -709,6 +716,37 @@
                                  (namestring (merge-pathnames (if dark-p "agent-annealing-result-dark.png" "agent-annealing-result.png")
                                                              (uiop:ensure-directory-pathname directory)))))
           (theme-apply nil)))
+      (let* ((old   (format nil "~{~A~^ ~}" (make-list 20 :initial-element "The build passed on the release installation.")))
+             (new   (format nil "~{~A~^ ~}" (make-list 20 :initial-element "Open the file row to inspect the full change.")))
+             (entry (make-instance 'tool-entry :name "resource.edit" :status ':completed
+                                   :arguments '(("uri" . "workspace:release-notes.txt"))
+                                   :patch     (format nil "--- workspace:release-notes.txt~%+++ workspace:release-notes.txt~%@@ -1,1 +1,1 @@~%-~A~%+~A~%" old new))))
+        (transcript-append transcript entry)
+        (document-scroll-to-entry document entry)
+        (exercise--draw workbench)
+        (let ((item (find entry (document--items document) :key #'item-entry)))
+          (exercise-expect "a closed edit with long lines occupies a single row" (< (item-height item) 60)))
+        (alexandria:when-let ((directory (uiop:getenvp "AUI_EXERCISE_SHOTS")))
+          (save-window-picture (workbench-window workbench)
+                               (namestring (merge-pathnames "edit-closed.png" (uiop:ensure-directory-pathname directory)))))
+        (exercise-expect "clicking a file row opens the change"
+                         (and (exercise--click workbench (list ':entry (entry-identifier entry)))
+                              (entry-expanded-p entry)))
+        (exercise--draw workbench)
+        (document-scroll-to-entry document entry)
+        (exercise--draw workbench)
+        (alexandria:when-let ((directory (uiop:getenvp "AUI_EXERCISE_SHOTS")))
+          (save-window-picture (workbench-window workbench)
+                               (namestring (merge-pathnames "edit-open.png" (uiop:ensure-directory-pathname directory)))))
+        (document-scroll-to-end document)
+        (exercise--draw workbench)
+        (exercise-expect "an open edit has a copy action"
+                         (exercise--region workbench (list ':copy-diff (entry-identifier entry))))
+        (document-scroll-to-entry document entry)
+        (exercise--draw workbench)
+        (exercise-expect "clicking a file row closes the change"
+                         (and (exercise--click workbench (list ':entry (entry-identifier entry)))
+                              (not (entry-expanded-p entry)))))
       (exercise-expect "no failure was reported" (null (workbench-notice workbench)))))
   *exercise-failures*)
 
