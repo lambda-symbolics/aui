@@ -55,7 +55,12 @@ Events of an attachment that was already left are dropped."))
     :reader        attachment-event-detail
     :documentation "The detail of the state. For :OPENING, it is a list (STEP DESCRIPTION).
 For :ATTACHED, it is the status plist of the channel. For :FAILED or :CLOSED,
-it is a report string or NIL."))
+it is a report string or NIL.")
+   (deletion-request
+    :initarg       :deletion-request
+    :initform      nil
+    :reader        attachment-event-deletion-request
+    :documentation "The local request of a correlated provisional deletion close, or NIL."))
   (:documentation "A change of the attachment of the interface to a channel."))
 
 (defclass result-event (ui-event)

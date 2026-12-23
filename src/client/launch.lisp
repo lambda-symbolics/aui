@@ -75,9 +75,32 @@ If it is NIL, the channel is chosen by directory.")
 It is NIL if no text was given or after the text was sent."))
   (:documentation "The options of one invocation of aui, after they were read."))
 
+(defclass launch-command-line (clingon:command) ()
+  (:documentation "The AUI root command. A free argument begins a terminal invocation."))
+
+(defmethod clingon:parse-option :around (kind (command launch-command-line))
+  "Collect the terminal tail once Clingon encounters a free argument or unknown root option."
+  (let ((pending (clingon:command-args-to-parse command)))
+    (flet ((collect-tail ()
+             (setf (clingon:command-args-to-parse command) (cons "--" pending))
+             (clingon:parse-option ':consume-all-arguments command)))
+      (block nil
+        (handler-bind ((clingon:unknown-option (lambda (condition)
+                                                (declare (ignore condition))
+                                                (return (collect-tail)))))
+          (if (eq kind ':free-argument)
+              (collect-tail)
+              (call-next-method)))))))
+
+(defmethod clingon:finalize-command ((command launch-command-line))
+  "Finalize a graphical command or leave all terminal option interpretation to Autolith."
+  (if (clingon:command-arguments command)
+      (setf (clingon:command-arguments command) (nreverse (clingon:command-arguments command)))
+      (call-next-method)))
+
 (-> launch--window-options () list)
 (defun launch--window-options ()
-  "Return the window options that are added to the session options of Autolith."
+  "Return the graphical options that are added to the AUI command."
   (list
    (clingon:make-option ':string
                         :short-name  #\C
@@ -133,6 +156,44 @@ It is NIL if no text was given or after the text was sent."))
                         :persistent  t
                         :description "send TEXT as soon as the channel is attached")))
 
+(-> launch--startup-options () list)
+(defun launch--startup-options ()
+  "Return the Autolith startup options that affect a graphical window."
+  (list
+   (clingon:make-option ':string
+                        :long-name   "model"
+                        :key         ':model
+                        :parameter   "MODEL"
+                        :persistent  t
+                        :description "select a model for this launch without saving preferences")
+   (clingon:make-option ':string
+                        :long-name   "provider"
+                        :key         ':provider
+                        :parameter   "PROVIDER"
+                        :persistent  t
+                        :description "select the registered provider for --model")
+   (clingon:make-option ':flag
+                        :long-name   "immutable"
+                        :key         ':immutable
+                        :persistent  t
+                        :description "disable source and configuration mutation")
+   (clingon:make-option ':string
+                        :long-name   "site-config-root"
+                        :key         ':site-config-root
+                        :parameter   "DIRECTORY"
+                        :persistent  t
+                        :description "load site configuration before user configuration")
+   (clingon:make-option ':enum
+                        :long-name   "permissions"
+                        :key         ':permissions
+                        :parameter   "MODE"
+                        :persistent  t
+                        :items       '(("ask" . :ask)
+                                       ("auto" . :auto)
+                                       ("sandbox" . :sandboxed)
+                                       ("full" . :full-access))
+                        :description "initial command authorization mode")))
+
 (-> launch--open-command () clingon:command)
 (defun launch--open-command ()
   "Return the open command for selecting a channel in the window."
@@ -144,22 +205,15 @@ It is NIL if no text was given or after the text was sent."))
 
 (-> launch-command () clingon:command)
 (defun launch-command ()
-  "Return the AUI command with Autolith's session options and subcommands."
-  (let ((autolith (autolith::main--top-level-command)))
-    (clingon:make-command
-     :name             "aui"
-     :description      "a graphical client for Autolith"
-     :long-description "Open a channel in a window. Run other Autolith subcommands in the terminal."
-     :version          (world-autolith-version)
-     ;; Older releases still advertise these retired startup options.
-     :options          (append (remove-if (lambda (option)
-                                           (member (clingon:option-key option) '(:images :detached)))
-                                         (autolith::main--session-options))
-                               (launch--window-options))
-     :sub-commands     (cons (launch--open-command)
-                             (remove "open" (clingon:command-sub-commands autolith)
-                                     :key #'clingon:command-name :test #'string=))
-     :handler          #'identity)))
+  "Return the graphical AUI command without importing Autolith's terminal commands."
+  (make-instance 'launch-command-line
+   :name             "aui"
+   :description      "a graphical client for Autolith"
+   :long-description "Open a channel in a window. Run other Autolith commands in the terminal."
+   :version          (world-autolith-version)
+   :options          (append (launch--startup-options) (launch--window-options))
+   :sub-commands     (list (launch--open-command))
+   :handler          #'identity))
 
 (-> launch--parse-size ((or null string)) (or null cons))
 (defun launch--parse-size (text)
@@ -172,21 +226,11 @@ Return NIL if TEXT does not contain a valid size."
         (and width height (plusp width) (plusp height)
              (cons width height))))))
 
-(defparameter *launch-window-option-keys*
-  '(:directory :demo :client :shot :shot-after :size :view :draft :prompt)
-  "The keys of the window options.")
-
 (-> launch--windowless-p (clingon:command) boolean)
 (defun launch--windowless-p (command)
-  "Return T if Autolith runs COMMAND without a window.
-
-These commands are sub-commands other than open, unattended starts,
-rescue sessions and the internal starts of Autolith."
-  (and (or (not (member (clingon:command-name command) '("aui" "open") :test #'string=))
-           (some (lambda (key)
-                   (clingon:getopt* command key))
-                 '(:pristine :localgroup-handoff :simulate-crash)))
-       t))
+  "Return T when COMMAND is handed to the Autolith terminal executable."
+  (and (typep command 'launch-command-line)
+       (not (null (clingon:command-arguments command)))))
 
 (-> launch--become-autolith (list) null)
 (defun launch--become-autolith (arguments)
@@ -210,27 +254,61 @@ program cannot be started."
     (error 'client-error
            :message (format nil "~A could not be started: ~A." program (sb-int:strerror)))))
 
-(-> launch--hand-over (clingon:command list) null)
-(defun launch--hand-over (command arguments)
-  "Run the windowless COMMAND, read from ARGUMENTS, with autolith.
+(-> launch--single-selection (clingon:command string) (or null string))
+(defun launch--single-selection (command description)
+  "Return COMMAND's optional single positional argument named by DESCRIPTION."
+  (let ((arguments (clingon:command-arguments command)))
+    (when (rest arguments)
+      (error 'autolith::configuration-error
+             :message (format nil "~A accepts at most one ~A."
+                              (clingon:command-name command) description)))
+    (let ((candidate (first arguments)))
+      (and (autolith::non-empty-string-p candidate) candidate))))
 
-Signal a CLIENT-ERROR if ARGUMENTS also contain window options, because
-autolith does not know them."
-  (let ((given (remove-if-not (lambda (key)
-                                (clingon:getopt* command key))
-                              *launch-window-option-keys*)))
-    (when given
-      (error 'client-error
-             :message (format nil "~{--~(~A~)~^, ~} ~:[is a window option~;are window options~]. This command does not open a window."
-                              given (rest given)))))
-  (launch--become-autolith arguments))
+(-> launch--site-root-arguments (clingon:command) list)
+(defun launch--site-root-arguments (command)
+  "Return the explicit site configuration root in COMMAND, when supplied."
+  (let ((value (clingon:getopt* command ':site-config-root)))
+    (when (autolith::non-empty-string-p value)
+      (list :site-config-root (pathname value)))))
+
+(-> launch--model-arguments (clingon:command) list)
+(defun launch--model-arguments (command)
+  "Return the transient model overrides in COMMAND."
+  (let ((model    (clingon:getopt* command ':model))
+        (provider (clingon:getopt* command ':provider)))
+    (when (and provider (not model))
+      (error 'autolith::configuration-error
+             :message "--provider requires --model MODEL."))
+    (dolist (entry (list (cons "--model" model) (cons "--provider" provider)))
+      (when (and (rest entry)
+                 (or (not (autolith::non-empty-string-p
+                           (string-trim '(#\Space #\Tab #\Newline) (rest entry))))
+                     (uiop:string-prefix-p "--" (rest entry))))
+        (error 'autolith::configuration-error
+               :message (format nil "~A requires a nonempty value." (first entry)))))
+    (when model
+      (list :model model :model-provider (or provider "")
+            :model-selection-override-p t))))
+
+(-> launch--launch-options (clingon:command (or null keyword)) list)
+(defun launch--launch-options (command permission-mode)
+  "Return explicit world launch options from COMMAND."
+  (append (let ((model (clingon:getopt* command ':model)))
+            (when model (list :model model)))
+          (let ((provider (clingon:getopt* command ':provider)))
+            (when provider (list :provider provider)))
+          (when (and permission-mode (clingon:getopt* command ':permissions))
+            (list :permission-mode permission-mode))
+          (when (clingon:getopt* command ':immutable)
+            (list :immutable-p t))))
 
 (-> launch--window (clingon:command) launch)
 (defun launch--window (command)
-  "Return the window launch described by COMMAND.
-The options are read in the same way as in the session start of Autolith."
+  "Return the window launch described by COMMAND."
   (let* ((open-p          (string= (clingon:command-name command) "open"))
-         (open-id         (and open-p (autolith::main--single-selection command "conversation ID")))
+         (open-id         (and open-p
+                               (launch--single-selection command "conversation ID")))
          (immutable-p     (and (clingon:getopt* command ':immutable) t))
          (directory       (clingon:getopt* command ':directory))
          (configuration   (apply #'autolith::configuration-create
@@ -238,14 +316,16 @@ The options are read in the same way as in the session start of Autolith."
                                  :defer-provider-validation-p t
                                  (append
                                   (when (bundle-root)
-                                    (list :source-root (merge-pathnames "libexec/autolith/" (bundle-root))))
+                                    (list :source-root
+                                          (merge-pathnames "libexec/autolith/"
+                                                           (bundle-root))))
                                   (when directory
                                     (list :working-directory
                                           (autolith::platform-truename
                                            autolith::*platform*
                                            (uiop:ensure-directory-pathname directory))))
-                                  (autolith::main--site-root-arguments command)
-                                  (autolith::main--model-arguments command))))
+                                  (launch--site-root-arguments command)
+                                  (launch--model-arguments command))))
          (permission-mode (or (clingon:getopt* command ':permissions)
                               (autolith::config :permission-mode configuration)
                               ':ask))
@@ -254,15 +334,15 @@ The options are read in the same way as in the session start of Autolith."
                             (or (and text (parse-integer text :junk-allowed t)) 2))))
     (when (and (not open-p) (clingon:command-arguments command))
       (error 'autolith::configuration-error
-             :message (format nil "Unknown command ~S." (first (clingon:command-arguments command)))))
+             :message (format nil "Unknown command ~S."
+                              (first (clingon:command-arguments command)))))
     (make-instance
      'launch
      :world      (make-instance 'world
                                 :configuration   configuration
                                 :permission-mode permission-mode
                                 :immutable-p     immutable-p
-                                :launch          (autolith::main--launch-options
-                                                  command :permission-mode permission-mode))
+                                :launch          (launch--launch-options command permission-mode))
      :channel    (and (not demo-p) open-id)
      :client-p   (and (clingon:getopt* command ':client) t)
      :pick-p     (and open-p (null open-id))
@@ -286,16 +366,17 @@ Signal a `client-error' if NAME is not the name of a view."
   (and name
        (or (find name *launch-views* :test #'string-equal)
            (error 'client-error
-                  :message (format nil "There is no view ~A. Choose one of ~{~(~A~)~^, ~}." name *launch-views*)))))
+                  :message (format nil "There is no view ~A. Choose one of ~{~(~A~)~^, ~}."
+                                   name *launch-views*)))))
 
 (-> launch--read (list) clingon:command)
 (defun launch--read (arguments)
-  "Parse the command line ARGUMENTS and return the command with the options.
+  "Parse AUI ARGUMENTS with the canonical graphical command parser.
 
-For help, version and usage errors, exit the process in the same way as autolith."
+Clingon consumes graphical options and identifies a graphical subcommand. If
+it finds a terminal invocation, return the root command with a terminal tail."
   (handler-case
-      (clingon:parse-command-line (launch-command)
-                                  (autolith::main--normalize-update-arguments arguments))
+      (clingon:parse-command-line (launch-command) arguments)
     (clingon:exit-error (condition)
       (uiop:quit (clingon:exit-error-code condition)))
     (error (condition)
@@ -310,5 +391,5 @@ If ARGUMENTS request a command without a window, this process becomes
 autolith, and the call does not return."
   (let ((command (launch--read arguments)))
     (if (launch--windowless-p command)
-        (launch--hand-over command arguments)
+        (launch--become-autolith arguments)
         (launch--window command))))

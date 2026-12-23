@@ -33,8 +33,9 @@
   :author      "Lambda Symbolics"
   :license     "COLL-Attribution"
   :depends-on  (#:aui/toolkit
-                #:autolith/client
+                #:autolith
                 #:clinedi
+                #:clingon
                 #:colorlisp
                 #:colordiff
                 #:parenchek
@@ -58,6 +59,7 @@
       :components
       ((:file "portable")
        (:file "installation")
+       (:file "catalogue")
        (:file "world")
        (:file "endpoint")
        (:file "edit-history")
@@ -162,6 +164,7 @@
      (:file "markdown-tests")
      (:file "records-tests")
      (:file "history-tests")
+     (:file "catalogue-tests")
      (:file "session-tests")
      (:file "document-tests")
      (:file "workbench-tests")

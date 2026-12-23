@@ -74,20 +74,42 @@
     :initform      nil
     :accessor      world--endpoint
     :documentation "The private endpoint received at launch, consumed on the first connection.")
-   (sidebar
+   (catalogue
+    :initform      (make-catalogue-view)
+    :reader        world--catalogue
+    :documentation "The catalogue projection owned by the interface thread.")
+   (catalogue-lock
+    :initform      (bordeaux-threads:make-lock "AUI catalogue")
+    :reader        world--catalogue-lock
+    :documentation "The lock for the catalogue worker and its published snapshot.")
+   (catalogue-wake
+    :initform      (bordeaux-threads:make-condition-variable)
+    :reader        world--catalogue-wake
+    :documentation "The condition variable for catalogue refresh requests.")
+   (catalogue-worker
     :initform      nil
-    :accessor      world--sidebar
-    :documentation "The Autolith sidebar model of the channels in the world, or NIL before it is started.")
-   (entries
+    :accessor      world--catalogue-worker
+    :documentation "The background page reader, or NIL when stopped.")
+   (catalogue-source
     :initform      nil
-    :accessor      world--entries
-    :type          list
-    :documentation "The entries of the sidebar model and the rows made from them, as (ENTRIES . ROWS), or NIL.")
-   (rows
+    :accessor      world--catalogue-source
+    :documentation "The connection to read, or NIL when disconnected.")
+   (catalogue-dirty-p
     :initform      nil
-    :accessor      world--rows
-    :type          list
-    :documentation "The last inputs gathered by the sidebar model and the channel rows made from them, as (GATHERED . ROWS), or NIL."))
+    :accessor      world--catalogue-dirty-p
+    :documentation "True if a fresh read is needed.")
+   (catalogue-latest
+    :initform      nil
+    :accessor      world--catalogue-latest
+    :documentation "The published snapshot and its source connection as (SNAPSHOT . CONNECTION).")
+   (catalogue-shown
+    :initform      nil
+    :accessor      world--catalogue-shown
+    :documentation "The published snapshot last projected by the interface thread.")
+   (catalogue-online-p
+    :initform      nil
+    :accessor      world--catalogue-online-p
+    :documentation "True if the shown snapshot reflects the current connection."))
   (:documentation "The state of this client for one Autolith world."))
 
 (-> world-working-directory (world) string)
@@ -167,144 +189,103 @@
 
 ;;;; -- Channel Tree --
 
+(-> world--catalogue-invalidate (world t &key (:disconnect-p boolean)) null)
+(defun world--catalogue-invalidate (world connection &key disconnect-p)
+  "Refresh the pages from CONNECTION, or mark its data offline on disconnect."
+  (bordeaux-threads:with-lock-held ((world--catalogue-lock world))
+    (when (eq connection (world--catalogue-source world))
+      (if disconnect-p
+          (setf (world--catalogue-source world) nil)
+          (setf (world--catalogue-dirty-p world) t))
+      (bordeaux-threads:condition-notify (world--catalogue-wake world))))
+  nil)
+
+(-> world--catalogue-work (world) null)
+(defun world--catalogue-work (world)
+  "Read server pages outside the interface thread and publish only complete revisions."
+  (let ((worker (bordeaux-threads:current-thread)))
+    (loop
+      (multiple-value-bind (connection previous)
+          (bordeaux-threads:with-lock-held ((world--catalogue-lock world))
+            (loop while (eq worker (world--catalogue-worker world))
+                  until (and (world--catalogue-source world) (world--catalogue-dirty-p world))
+                  do (bordeaux-threads:condition-wait (world--catalogue-wake world) (world--catalogue-lock world)))
+            (unless (eq worker (world--catalogue-worker world))
+              (return-from world--catalogue-work nil))
+            (setf (world--catalogue-dirty-p world) nil)
+            (let ((source (world--catalogue-source world))
+                  (latest (world--catalogue-latest world)))
+              (values source (when (eq source (rest latest)) (first latest)))))
+        (let ((snapshot (handler-case
+                            (catalogue--read (lambda (fields)
+                                               (autolith::world-mux-call connection ':catalogue :fields fields))
+                                             previous)
+                            (autolith-protocol:world-protocol-error () nil)
+                          (client-error () nil))))
+          (bordeaux-threads:with-lock-held ((world--catalogue-lock world))
+            (when (and snapshot (not (eq snapshot previous)) (eq worker (world--catalogue-worker world))
+                       (eq connection (world--catalogue-source world)))
+              (setf (world--catalogue-latest world) (cons snapshot connection)))))))))
+
 (-> world-start-watching (world) null)
 (defun world-start-watching (world)
   "Start gathering native catalogue pages on a worker."
-  (unless (world--sidebar world)
-    (let ((sidebar (autolith::world-sidebar-create
-                    (lambda (method fields)
-                      (let ((connection (world--connection world)))
-                        (unless connection
-                          (error 'client-error :message "The world is not connected."))
-                        (autolith::world-mux-call connection method :fields fields))))))
-      (setf (world--sidebar world) sidebar)
-      (autolith::world-sidebar-start sidebar)))
+  (bordeaux-threads:with-lock-held ((world--catalogue-lock world))
+    (unless (world--catalogue-worker world)
+      (setf (world--catalogue-worker world)
+            (bordeaux-threads:make-thread (lambda () (world--catalogue-work world)) :name "AUI catalogue"))))
   nil)
 
 (-> world-stop-watching (world) null)
 (defun world-stop-watching (world)
   "End the native connection and stop gathering catalogue pages."
-  (let ((connection (world--connection world))
-        (sidebar    (world--sidebar world)))
+  (let ((connection (world--connection world)))
+    (bordeaux-threads:with-lock-held ((world--catalogue-lock world))
+      (setf (world--catalogue-worker world) nil
+            (world--catalogue-source world) nil)
+      (bordeaux-threads:condition-notify (world--catalogue-wake world)))
     (when connection
-      (autolith::world-mux-begin-close connection))
-    (when sidebar
-      (setf (world--sidebar world) nil)
-      (autolith::world-sidebar-stop sidebar)))
+      (autolith::world-mux-begin-close connection)))
   nil)
+
+(-> world--project-catalogue (world) boolean)
+(defun world--project-catalogue (world)
+  "Project the snapshot already accepted on the interface thread."
+  (catalogue-project (world--catalogue world) (first (world--catalogue-shown world))
+                     (world--catalogue-online-p world)))
 
 (-> world-refresh (world) boolean)
 (defun world-refresh (world)
-  "Take the channels gathered since the last call. Return T if the channel tree changed.
-This function does not block."
-  (let ((sidebar (world--sidebar world)))
-    (and sidebar
-         (autolith::screen-panel-refresh sidebar)
-         t)))
-
-(defgeneric world--entry-row (entry)
-  (:documentation "Return the entry ENTRY of the Autolith sidebar model as a property list.
-
-The :KIND of the list is :INBOX, :WORKSPACE or :CHANNEL."))
-
-(-> world--fold-row (t) list)
-(defun world--fold-row (node)
-  "Return a property list that describes the folding of the tree node NODE and the channels hidden beneath it."
-  (let ((open-p (autolith::sidebar-fold-open-p node)))
-    (list :children-p      (autolith::sidebar-fold-children-p node)
-          :open-p          open-p
-          :hidden          (and (autolith::sidebar-fold-children-p node)
-                                (not open-p)
-                                (autolith::sidebar-fold-nested node))
-          :hidden-unread   (autolith::sidebar-fold-hidden-unread node)
-          :hidden-mentions (autolith::sidebar-fold-hidden-mentions node))))
-
-(defmethod world--entry-row ((entry autolith::sidebar-home))
-  "Return the home entry ENTRY as an inbox row."
-  (list :kind      ':inbox
-        :id        (autolith::sidebar-entry-identifier entry)
-        :current-p (autolith::sidebar-entry-current-p entry)
-        :unread    (autolith::sidebar-entry-unread entry)))
-
-(defmethod world--entry-row ((entry autolith::sidebar-workspace))
-  "Return the workspace entry ENTRY as a workspace row."
-  (list* :kind   ':workspace
-         :key    (autolith::sidebar-workspace-key entry)
-         :name   (autolith::sidebar-entry-name entry)
-         :path   (autolith::sidebar-workspace-path entry)
-         :indent 2
-         (world--fold-row entry)))
-
-(defmethod world--entry-row ((entry autolith::sidebar-channel))
-  "Return the channel entry ENTRY as a channel row.
-The row contains the name and the state of the agent and the unread counts."
-  (list* :kind                 ':channel
-         :id                   (autolith::sidebar-entry-identifier entry)
-         :parent               (autolith::sidebar-channel-parent entry)
-         :name                 (autolith::sidebar-entry-name entry)
-         :title                (autolith::sidebar-channel-title entry)
-         :path                 (autolith::sidebar-channel-path entry)
-         :depth                (autolith::sidebar-channel-depth entry)
-         :indent               2
-         :state                (autolith::sidebar-channel-state entry)
-         :waiting-for-jobs-p   (autolith::sidebar-channel-waiting-for-jobs-p entry)
-         :waiting-for-agents-p (autolith::sidebar-channel-waiting-for-agents-p entry)
-         :attached-p           (autolith::sidebar-channel-attached-p entry)
-         :current-p            (autolith::sidebar-entry-current-p entry)
-         :unread               (autolith::sidebar-entry-unread entry)
-         :mentions             (autolith::sidebar-channel-mentions entry)
-         :pending              (autolith::sidebar-channel-pending entry)
-         (world--fold-row entry)))
+  "Take the latest complete catalogue without blocking on the server."
+  (multiple-value-bind (latest online-p)
+      (bordeaux-threads:with-lock-held ((world--catalogue-lock world))
+        (let ((latest (world--catalogue-latest world)))
+          (values latest (and latest (eq (rest latest) (world--catalogue-source world))))))
+    (when (or (not (eq latest (world--catalogue-shown world)))
+              (not (eq online-p (world--catalogue-online-p world))))
+      (when (and online-p (not (eq (rest latest) (rest (world--catalogue-shown world)))))
+        (clrhash (catalogue-view-seen (world--catalogue world))))
+      (setf (world--catalogue-shown world) latest
+            (world--catalogue-online-p world) online-p)
+      (world--project-catalogue world))))
 
 (-> world-entries (world) list)
 (defun world-entries (world)
-  "Return the channel tree of WORLD as a list of rows.
-
-Rows are property lists. The :KIND of a row is :INBOX, :WORKSPACE or :CHANNEL.
-The rows are made once for each tree built by the sidebar model."
-  (let* ((sidebar (world--sidebar world))
-         (entries (and sidebar (autolith::world-sidebar-result sidebar)))
-         (known   (world--entries world)))
-    (if (and known (eq (first known) entries))
-        (rest known)
-        (let ((rows (map 'list (lambda (item) (world--entry-row (autolith::sidebar-item-entry item))) entries)))
-          (setf (world--entries world) (cons entries rows))
-          rows))))
+  "Return the visible graphical catalogue rows."
+  (catalogue-view-entries (world--catalogue world)))
 
 (-> world-channel-title (world (or null string)) (or null string))
 (defun world-channel-title (world identifier)
-  "Return the title of the channel IDENTIFIER in the channel tree of WORLD.
-Return NIL if the channel has no title there."
-  (and identifier
-       (let ((entry (find identifier (world-entries world)
-                          :key  (lambda (entry)
-                                  (getf entry :id))
-                          :test #'equal)))
-         (and entry (portable-string (getf entry :title))))))
+  "Return the title of IDENTIFIER, including if its row is folded."
+  (let ((row (and identifier (find identifier (world-channel-rows world)
+                                   :test #'equal
+                                   :key  (lambda (fields) (getf fields :id))))))
+    (portable-string (getf row :title))))
 
 (-> world-channel-rows (world) list)
 (defun world-channel-rows (world)
-  "Return the rows of all channels of WORLD other than home, in the order of the tree.
-Channels in folded nodes are included.
-
-The rows have the form returned by `world-entries'. The :PARENT of a row is
-the channel from which the channel was started. The rows are made once for
-each gathering of the tree."
-  (let* ((sidebar (world--sidebar world))
-         (index   (and sidebar (autolith::world-sidebar-index sidebar)))
-         (known   (world--rows world)))
-    (if (and known (eq (first known) index))
-        (rest known)
-        (let ((rows (when index
-                      (labels ((visit (node)
-                                 (let ((entry (autolith::sidebar-item-entry
-                                               (autolith::make-sidebar-item :node node :open-p t))))
-                                   (append (when (typep entry 'autolith::sidebar-channel)
-                                             (list (world--entry-row entry)))
-                                           (mapcan #'visit (autolith::sidebar-node-children node))))))
-                        (mapcan #'visit (autolith::sidebar-index-roots index))))))
-          (setf (world--rows world) (cons index rows))
-          rows))))
+  "Return all graphical channel rows other than home, including folded channels."
+  (catalogue-view-channels (world--catalogue world)))
 
 (-> channel-row-waiting-p (list) boolean)
 (defun channel-row-waiting-p (row)
@@ -361,26 +342,22 @@ even if rows are parents of each other."
 (defun (setf world-current-channel) (identifier world)
   "Mark the channel IDENTIFIER as the current channel in the channel tree of WORLD.
 Return IDENTIFIER."
-  (let ((sidebar (world--sidebar world)))
-    (when sidebar
-      (setf (autolith::world-sidebar-current sidebar) identifier)
-      (let ((inputs (autolith::world-sidebar-inputs sidebar)))
-        (when inputs
-          (autolith::world-sidebar--take sidebar inputs)))))
+  (let ((view (world--catalogue world)))
+    (unless (equal identifier (catalogue-view-current view))
+      (setf (catalogue-view-current view) identifier)
+      (world--project-catalogue world)))
   identifier)
 
 (-> world-toggle-node (world string) null)
 (defun world-toggle-node (world key)
   "Open the workspace or channel node KEY in the tree of WORLD if the node is closed.
 Otherwise, close the node."
-  (let* ((sidebar (world--sidebar world))
-         (item    (and sidebar
-                       (find key (autolith::world-sidebar-result sidebar)
-                             :key  (lambda (item)
-                                     (second (autolith::sidebar-node-key (autolith::sidebar-item-node item))))
-                             :test #'equal))))
-    (when item
-      (autolith::world-sidebar--toggle sidebar (autolith::sidebar-item-entry item))))
+  (let ((entry (find key (world-entries world)
+                     :test #'equal
+                     :key  (lambda (row) (or (getf row :key) (getf row :id))))))
+    (when (getf entry :children-p)
+      (setf (gethash key (catalogue-view-folds (world--catalogue world))) (not (getf entry :open-p)))
+      (world--project-catalogue world)))
   nil)
 
 
@@ -398,31 +375,28 @@ Otherwise, close the node."
   (bordeaux-threads:make-thread
    (lambda ()
      (bordeaux-threads:with-lock-held ((world--connection-lock world))
-       (let ((sidebar (world--sidebar world)))
-         (when (and sidebar (eq connection (world--connection world)) (world-served-p world))
-           (handler-case (world--watch-connection world connection)
-             (error () (autolith::world-sidebar-disconnected sidebar)))))))
+       (when (and (world--catalogue-worker world) (eq connection (world--connection world)) (world-served-p world))
+         (handler-case (world--watch-connection world connection)
+              (autolith-protocol:world-protocol-error () (world--catalogue-invalidate world connection :disconnect-p t))))))
    :name "AUI sidebar resubscription")
   nil)
 
 (-> world--watch-connection (world autolith::world-mux-connection) null)
 (defun world--watch-connection (world connection)
   "Subscribe to catalogue changes if the sidebar is in use."
-  (let ((sidebar (world--sidebar world)))
-    (when sidebar
-      (autolith::world-mux-subscribe
-       connection :topics           '(:world-changed)
-                  :prepare-function (lambda (cut)
-                                      (unless (eq (getf cut :status) ':resumed)
-                                        (autolith::world-sidebar-invalidate sidebar nil)))
-                  :event-function   (lambda (event)
-                                      (autolith::world-sidebar-invalidate
-                                       sidebar (getf (getf (rest event) :data) :domains)))
-                  :close-function   (lambda (reason)
-                                      (when (eq connection (world--connection world))
-                                        (autolith::world-sidebar-disconnected sidebar)
-                                        (when (eq reason ':resync-required)
-                                          (world--resubscribe world connection)))))))
+  (when (world--catalogue-worker world)
+    (autolith::world-mux-subscribe
+     connection :topics           '(:world-changed)
+                :prepare-function (lambda (cut)
+                                    (unless (eq (getf cut :status) ':resumed)
+                                      (world--catalogue-invalidate world connection)))
+                :event-function   (lambda (event)
+                                    (declare (ignore event))
+                                    (world--catalogue-invalidate world connection))
+                :close-function   (lambda (reason)
+                                    (if (eq reason ':resync-required)
+                                        (world--resubscribe world connection)
+                                        (world--catalogue-invalidate world connection :disconnect-p t)))))
   nil)
 
 (-> world--handshake (world list) autolith::world-mux-connection)
@@ -460,8 +434,11 @@ Otherwise, close the node."
                  (error 'client-error :message "The server did not grant access to approval requests."))
                (world--watch-connection world connection)
                (setf (world--connection world) connection)
-               (when (world--sidebar world)
-                 (autolith::world-sidebar-invalidate (world--sidebar world) nil)))
+               (bordeaux-threads:with-lock-held ((world--catalogue-lock world))
+                 (when (and (world--catalogue-worker world) (world-served-p world))
+                   (setf (world--catalogue-source world) connection
+                         (world--catalogue-dirty-p world) t)
+                   (bordeaux-threads:condition-notify (world--catalogue-wake world)))))
           (unless (eq (world--connection world) connection)
             (autolith::world-mux-begin-close connection)))))
     (world--connection world)))

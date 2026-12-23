@@ -4,24 +4,28 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      autolith_commit:
+        description: Exact Autolith commit for the native Delete exercise
+        type: string
+        required: false
 
 concurrency:
   group: check-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
-  AUTOLITH_SOURCE_REF: 2bb02666cacb256566698ebe9068259bb6551f98
-  AUTOLITH_RELEASE_TAG: v0.77.7
+  AUTOLITH_BASELINE_COMMIT: 6270d16154f7311d2965afcf3b951a712367e0fd
+  AUTOLITH_OLDER_RELEASE: v0.77.7
 
 jobs:
   macos:
-    name: macOS arm64, Autolith from ${{ matrix.installation }}
+    name: macOS arm64, ${{ inputs.autolith_commit && 'native Delete' || 'source baseline' }}
     runs-on: macos-15
     timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix:
-        installation: [source, release]
     env:
       AUI_AUTOLITH_ROOT: ${{ github.workspace }}/autolith
       AUI_LIGHTFAST_ROOT: ${{ github.workspace }}/lightfast
@@ -29,18 +33,43 @@ jobs:
       - uses: actions/checkout@v5
         with:
           path: aui
+          persist-credentials: false
+
+      - name: Choose the Autolith commit
+        id: autolith
+        env:
+          CANDIDATE_COMMIT: ${{ inputs.autolith_commit }}
+        shell: bash
+        run: |
+          commit=${CANDIDATE_COMMIT:-$AUTOLITH_BASELINE_COMMIT}
+          if [[ ! $commit =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'Supply a full lowercase Autolith commit SHA.' >&2
+            exit 64
+          fi
+          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v5
-        if: matrix.installation == 'source'
         with:
           repository: lambda-symbolics/autolith
-          ref: ${{ env.AUTOLITH_SOURCE_REF }}
+          ref: ${{ steps.autolith.outputs.commit }}
           path: autolith
+          persist-credentials: false
+
+      - name: Verify the Autolith checkout
+        env:
+          EXPECTED_COMMIT: ${{ steps.autolith.outputs.commit }}
+        run: test "$(git -C autolith rev-parse HEAD)" = "$EXPECTED_COMMIT"
+
+      - name: Read the Lightfast pin
+        id: lightfast
+        run: printf 'commit=%s\n' "$(cat autolith/release/lightfast-commit)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v5
         with:
           repository: lambda-symbolics/lightfast
+          ref: ${{ steps.lightfast.outputs.commit }}
           path: lightfast
+          persist-credentials: false
 
       - name: Install tools
         run: |
@@ -51,44 +80,21 @@ jobs:
 
       # Recompile against the OpenSSL libraries on this runner.
       - name: Install Quicklisp
-        if: matrix.installation == 'source'
         run: |
           curl --fail --location --retry 3 --output quicklisp.lisp https://beta.quicklisp.org/quicklisp.lisp
           sbcl --non-interactive --load quicklisp.lisp --eval '(quicklisp-quickstart:install)'
 
       - name: Bootstrap Autolith
-        if: matrix.installation == 'source'
         run: |
           cd autolith
           ./script/bootstrap
           ./bin/autolith --version
-
-      - name: Install the Autolith release
-        if: matrix.installation == 'release'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          archive="autolith-${AUTOLITH_RELEASE_TAG}-arm64-darwin.tar.gz"
-          directory="$RUNNER_TEMP/autolith-release"
-          mkdir -p "$directory" autolith
-          gh release download "$AUTOLITH_RELEASE_TAG" --repo lambda-symbolics/autolith \
-            --pattern "$archive" --pattern "$archive.sha256" --dir "$directory"
-          (cd "$directory" && shasum -a 256 -c "$archive.sha256")
-          tar -xzf "$directory/$archive" -C autolith --strip-components=1
-          cat autolith/RELEASE
-          autolith/runtime/bin/sbcl --version
 
       - name: Build AUI
         run: |
           cd aui
           script/build
           ls -la build/aui
-
-      - name: Prepare the installed runtime
-        if: matrix.installation == 'release'
-        run: |
-          set -o pipefail
-          autolith/bin/autolith --version 2>&1 | tee aui/build/release-runtime.log
 
       - name: Run the tests
         run: |
@@ -114,23 +120,44 @@ jobs:
           ls -la pictures
 
       - name: Exercise live turns
-        if: matrix.installation == 'source'
         timeout-minutes: 25
         env:
           AUI_EXERCISE_SHOTS: ${{ github.workspace }}/aui/pictures/live
+          AUI_EXERCISE_OLD_SERVER: ${{ inputs.autolith_commit && '0' || '1' }}
         run: |
           cd aui
           mkdir -p pictures/live
           script/exercise-live
 
+      - name: Check compatibility with the older packaged server
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive="autolith-${AUTOLITH_OLDER_RELEASE}-arm64-darwin.tar.gz"
+          directory="$RUNNER_TEMP/older-autolith"
+          mkdir -p "$directory/release" "$directory/world"
+          gh release download "$AUTOLITH_OLDER_RELEASE" --repo lambda-symbolics/autolith \
+            --pattern "$archive" --pattern "$archive.sha256" --dir "$directory"
+          (cd "$directory" && shasum -a 256 -c "$archive.sha256")
+          tar -xzf "$directory/$archive" -C "$directory/release" --strip-components=1
+          cat "$directory/release/RELEASE"
+          older="$directory/release/bin/autolith"
+          export XDG_CONFIG_HOME="$directory/config" XDG_CACHE_HOME="$directory/cache"
+          export XDG_DATA_HOME="$directory/data" XDG_STATE_HOME="$directory/state"
+          export AUTOLITH_NO_UPDATE_CHECK=1
+          cd "$directory/world"
+          trap '"$older" stop >/dev/null 2>&1 || true' EXIT
+          "$older" --version
+          "$older" client -- "$GITHUB_WORKSPACE/aui/script/lisp" \
+            --eval '(asdf:load-system :aui)' --load "$GITHUB_WORKSPACE/aui/script/check-older-server.lisp"
       - name: Keep the pictures and build logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: aui-macos-${{ matrix.installation }}
+          name: aui-macos-${{ steps.autolith.outputs.commit }}
           path: |
             aui/pictures
             aui/build/build.log
             aui/build/build.error
-            aui/build/release-runtime.log
           if-no-files-found: warn

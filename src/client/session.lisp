@@ -40,6 +40,10 @@ It is read and written under the lock.")
     :initform      nil
     :accessor      session--subscription
     :documentation "The channel subscription, or NIL before the attachment.")
+   (deletion
+    :initform      nil
+    :accessor      session--deletion
+    :documentation "The in-flight deletion metadata, protected by the session lock, or NIL.")
    (lock
     :initform      (bordeaux-threads:make-lock "AUI session")
     :reader        session--lock
@@ -178,23 +182,44 @@ It is read and written under the lock.")
       (unless (session--refreshing-p session)
         (setf (session--cut session) (list (getf fields :epoch) (getf fields :cursor)))))))
 
+(-> session--deletion-close-detail (session session-subscription t) (values (or null string) t))
+(defun session--deletion-close-detail (session subscription reason)
+  "Return the close detail and exact deletion request when correlation is valid."
+  (let* ((kind              (if (consp reason) (getf reason :reason) reason))
+         (wire-data         (and (consp reason) (getf reason :data)))
+         (deletion          (bordeaux-threads:with-lock-held ((session--lock session))
+                              (and (eq subscription (session--subscription session))
+                                   (copy-list (session--deletion session)))))
+         (wire-operation-id (and (consp wire-data)
+                                 (getf wire-data :operation-id))))
+    (if (and (eq kind ':deletion-pending)
+             deletion
+             (eq (getf deletion :availability) ':exact)
+             (equal wire-operation-id (getf deletion :operation-id))
+             (getf deletion :request))
+        (values nil (getf deletion :request))
+        (let ((message (and (consp wire-data) (getf wire-data :message))))
+          (values (or message
+                      (case kind
+                        (:channel-exit
+                         "the channel stopped")
+                        (:slow-consumer
+                         "the channel sent updates too quickly")
+                        (otherwise
+                         "the connection to the channel closed")))
+                  nil)))))
+
 (defmethod autolith::channel-subscription-forget ((subscription session-subscription) &key wire-p reason)
   "Report a lost attachment after the native route has closed."
   (declare (ignore wire-p))
-  (let* ((session (session-subscription-session subscription))
-         (kind    (if (consp reason) (getf reason :reason) reason))
-         (message (and (consp reason) (getf (getf reason :data) :message))))
+  (let ((session (session-subscription-session subscription)))
     (when (session--mark-closed session)
-      (session--post session 'attachment-event
-                     :state  ':closed
-                     :detail (or message
-                                 (case kind
-                                   (:channel-exit
-                                    "the channel stopped")
-                                   (:slow-consumer
-                                    "the channel sent updates too quickly")
-                                   (otherwise
-                                    "the connection to the channel closed"))))))
+      (multiple-value-bind (detail deletion-request)
+          (session--deletion-close-detail session subscription reason)
+        (session--post session 'attachment-event
+                       :state            ':closed
+                       :detail           detail
+                       :deletion-request deletion-request))))
   nil)
 
 (defmethod autolith::channel-subscription-prepare-attachment
@@ -477,6 +502,97 @@ Requests that wait do not delay other requests."
                  (setf identifier (getf result :resource-id)))
             finally (return identifier)))))
 
+(-> session--live-subscription (session) (or null session-subscription))
+(defun session--live-subscription (session)
+  "Return the subscription if SESSION accepts requests. Hold the session lock."
+  (and (not (session--closed-p session)) (session--subscription session)))
+
+(-> session-deletion-route (session) (or null autolith-protocol:world-mux-route))
+(defun session-deletion-route (session)
+  "Return the exact route of SESSION, or NIL if it has no live attachment."
+    (bordeaux-threads:with-lock-held ((session--lock session))
+      (let ((subscription (session--live-subscription session)))
+        (when subscription
+          (bordeaux-threads:with-lock-held ((autolith-protocol:channel-subscription-lock subscription))
+            (unless (or (autolith-protocol:channel-subscription-closed-p subscription)
+                        (autolith-protocol:channel-subscription-closing-p subscription))
+              (autolith-protocol:channel-subscription-route subscription)))))))
+
+(-> session--begin-deletion-call
+    (session autolith-protocol:world-mux-route keyword &key (:fields list) (:request t))
+    autolith-protocol:world-mux-ticket)
+(defun session--begin-deletion-call (session route method &key fields request)
+  "Queue METHOD on ROUTE only while SESSION owns that attachment."
+  (bordeaux-threads:with-lock-held ((session--lock session))
+    (let ((subscription (session--live-subscription session)))
+      (when subscription
+        (bordeaux-threads:with-lock-held ((autolith-protocol:channel-subscription-lock subscription))
+          (when (and (eq route (autolith-protocol:channel-subscription-route subscription))
+                     (not (autolith-protocol:channel-subscription-closed-p subscription))
+                     (not (autolith-protocol:channel-subscription-closing-p subscription)))
+            (let ((ticket (autolith-protocol:world-mux-begin-call
+                           (autolith-protocol:world-mux-route-connection route) method
+                           :route route :channel-id (autolith-protocol:world-mux-route-channel-id route)
+                           :fields fields)))
+              (when (eq method ':delete-channel)
+                (setf (session--deletion session)
+                      (list :availability ':exact
+                            :request      request
+                            :route        route
+                            :operation-id (autolith-protocol:world-mux-ticket-operation-id ticket))))
+              (return-from session--begin-deletion-call ticket))))))
+    (error 'client-error :message "The channel attachment changed.")))
+
+(-> session-resolve-deletion (session autolith-protocol:world-mux-route (or null string) &key (:request t)) null)
+(defun session-resolve-deletion (session route target &key request)
+  "Report the exact server deletion scope of TARGET on ROUTE."
+  (session--spawn
+   session request
+   (lambda ()
+     (let ((ticket (session--begin-deletion-call session route ':resolve-channel-deletion
+                                                :fields (when target (list :target target)))))
+       (values ':ok (autolith-protocol:world-mux-await-call
+                     (autolith-protocol:world-mux-route-connection route) ticket)))))
+  nil)
+
+(-> session-delete (session autolith-protocol:world-mux-route list &key (:request t)) null)
+(defun session-delete (session route scope &key request)
+  "Submit SCOPE once on ROUTE and report only a matching native receipt."
+  (session--spawn
+   session request
+   (lambda ()
+     (let* ((connection (autolith-protocol:world-mux-route-connection route))
+            (source     (getf scope :source))
+            (target     (getf scope :target))
+            (ticket     (session--begin-deletion-call
+                         session route ':delete-channel
+                         :fields  (list :source source :target target :channels (getf scope :channels))
+                         :request request))
+            (operation  (autolith-protocol:world-mux-ticket-operation-id ticket)))
+       (handler-case
+           (let* ((result      (world--call (session-world session) connection
+                                           (lambda () (autolith-protocol:world-mux-await-call connection ticket))))
+                  (destination (getf result :destination)))
+             (if (and (eq (getf result :status) ':deleted)
+                      (equal (getf result :source) source)
+                      (equal (getf result :target) target)
+                      (equal (getf result :operation-id) operation)
+                      (if (member source (getf scope :channels) :test #'equal)
+                          (and (autolith::identifier-p destination)
+                               (not (member destination (getf scope :channels) :test #'equal)))
+                          (not (get-properties result '(:destination)))))
+                 (values ':ok result)
+                 (values ':unknown nil "The server did not return a matching deletion receipt.")))
+         (autolith-protocol:world-mux-request-error (condition)
+           (let ((details (autolith-protocol:world-mux-request-error-details condition)))
+             (values ':condition
+                     (and (equal (getf details :operation-id) operation)
+                          (equal (getf details :source) source)
+                          (getf details :source-available-p)
+                          source)
+                     (condition-report condition))))))))
+  nil)
+
 (-> session--invoke (session list) list)
 (defun session--invoke (session fields)
   "Invoke the command in FIELDS and return its matching completion. Signal failed commands."
@@ -585,8 +701,8 @@ Requests that wait do not delay other requests."
     ((member value '(:false :null))
      value)
     ((and (consp value) (evenp (length value))
-          (loop for (key) on value by #'cddr always (keywordp key)))
-     (cons ':object (loop for (key item) on value by #'cddr
+          (loop for (key) on value by (lambda (tail) (rest (rest tail))) always (keywordp key)))
+     (cons ':object (loop for (key item) on value by (lambda (tail) (rest (rest tail)))
                          append (list (session--portable-key key) (session--portable-value item)))))
     ((consp value)
      (cons ':array (mapcar #'session--portable-value value)))

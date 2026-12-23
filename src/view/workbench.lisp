@@ -194,6 +194,10 @@
     :initform      nil
     :accessor      workbench-overlay
     :documentation "The view drawn over the window, such as the list of commands, or NIL.")
+   (deletion
+    :initform      nil
+    :accessor      workbench--deletion
+    :documentation "The identity of a submitted deletion awaiting its receipt.")
    (completion-index
     :initform      0
     :accessor      workbench-completion-index
@@ -432,6 +436,7 @@ goal comes from the newest goal record seen in the history and in live events."
           (workbench-working-p workbench)     nil
           (workbench-working-since workbench) nil
           (workbench-approval workbench)      nil
+          (workbench--deletion workbench)    nil
           (workbench-pending workbench)       nil
           (workbench--first-submission workbench) nil
           (workbench--refreshes workbench)        nil
@@ -585,18 +590,89 @@ regardless of which channel is shown when the function returns."
         :generation (workbench-generation workbench)))))
   nil)
 
-(-> workbench-delete-channel (workbench string) null)
-(defun workbench-delete-channel (workbench channel)
-  "Ask the server to confirm deletion of CHANNEL and its subtree."
-  (cond
-    ((not (autolith::identifier-p channel))
-     (setf (workbench-notice workbench) "invalid channel identifier"))
-    ((sidebar--home-p workbench channel)
-     (setf (workbench-notice workbench) "the inbox cannot be deleted"))
-    (t
-     (workbench-submit workbench (format nil "(delete ~S)" channel) :steer-p t)))
-  (workbench-redraw workbench)
+(-> workbench-delete-channel (workbench (or null string)) null)
+(defun workbench-delete-channel (workbench target)
+  "Ask the server for the scope of TARGET before offering local confirmation."
+  (let* ((session (workbench-session workbench))
+         (route   (and session (session-deletion-route session))))
+    (cond
+      ((workbench--deletion workbench)
+       (setf (workbench-notice workbench) "Waiting for the deletion result."))
+      ((not (and route (workbench-attached-p workbench)))
+       (setf (workbench-notice workbench) "Not attached to a channel yet."))
+      (t
+       (workbench-pick workbench (list (make-choice :label "Cancel" :value ':cancel))
+                       (constantly nil) :title "Resolving the deletion scope")
+       (session-resolve-deletion session route target
+                                 :request (list ':resolve-deletion route (workbench-overlay workbench)))))
+    (workbench-redraw workbench))
   nil)
+
+(-> workbench--deletion-scope-p (session t) boolean)
+(defun workbench--deletion-scope-p (session scope)
+  "Return true if SCOPE names the exact source, target and ordered channel identifiers."
+  (and (alexandria:proper-list-p scope)
+       (evenp (length scope))
+       (loop for key in scope by (lambda (tail) (rest (rest tail))) always (keywordp key))
+       (let ((target   (getf scope :target))
+             (channels (getf scope :channels))
+             (title    (getf scope :title)))
+         (and (equal (getf scope :source) (session-identifier session))
+              (autolith::identifier-p target)
+              (consp channels) (alexandria:proper-list-p channels)
+              (equal (first channels) target)
+              (every #'autolith::identifier-p channels)
+              (= (length channels) (length (remove-duplicates channels :test #'equal)))
+              (or (null title) (stringp title))))))
+
+(-> workbench--offer-deletion (workbench result-event) null)
+(defun workbench--offer-deletion (workbench event)
+  "Replace the resolving picker with the exact native scope, if it is still current."
+  (destructuring-bind (method route overlay) (result-event-request event)
+    (declare (ignore method))
+    (when (eq overlay (workbench-overlay workbench))
+      (overlay-dismiss workbench)
+      (let ((scope   (result-event-value event))
+            (session (workbench-session workbench)))
+        (cond
+          ((not (eq (result-event-outcome event) ':ok))
+           (setf (workbench-notice workbench) (result-event-report event)))
+          ((not (and session (eq route (session-deletion-route session))))
+           (setf (workbench-notice workbench) "The channel attachment changed."))
+          ((not (workbench--deletion-scope-p session scope))
+           (setf (workbench-notice workbench) "The server did not return an exact deletion scope."))
+          (t
+           (let ((target   (getf scope :target))
+                 (children (1- (length (getf scope :channels)))))
+             (workbench-pick
+              workbench
+              (list (make-choice :label "Cancel" :value ':cancel)
+                    (make-choice :label "Delete" :value ':delete
+                                 :detail (format nil "~A and ~D nested channel~:P" target children)))
+              (lambda (choice)
+                (when (and (eq choice ':delete) (eq session (workbench-session workbench))
+                           (eq route (session-deletion-route session)) (not (workbench--deletion workbench)))
+                  (let ((request (list ':delete-channel)))
+                    (setf (workbench--deletion workbench) request
+                          (workbench-notice workbench) "Waiting for the deletion result.")
+                    (session-delete session route scope :request request)
+                    (workbench-redraw workbench))))
+              :title (format nil "Delete ~A?" (or (portable-string (getf scope :title)) target)))))))))
+  nil)
+
+(-> workbench--delete-input-p (workbench string) boolean)
+(defun workbench--delete-input-p (workbench text)
+  "Handle a literal Delete command locally. Return true if TEXT names Delete."
+  (let ((form (autolith::application-client--read-invocation text)))
+    (when (and form (string-equal (symbol-name (first form)) "delete"))
+      (let ((target (second form)))
+        (if (or (null (rest form))
+                (and (null (rest (rest form))) (stringp target) (plusp (length target))))
+            (workbench-delete-channel workbench target)
+            (progn
+              (setf (workbench-notice workbench) "Use (delete) or (delete \"TARGET\").")
+              (workbench-redraw workbench))))
+      t)))
 
 (-> workbench-new-channel (workbench &key (:directory (or null string))) null)
 (defun workbench-new-channel (workbench &key directory)
@@ -714,10 +790,7 @@ more after the answer arrives, because only the last answer matters."
         (cons "agenda" 'panel-show-agenda)
         (cons "memories" 'panel-show-memories)
         (cons "open" 'window-focus-filter)
-        (cons "new" 'workbench-new-channel)
-        (cons "delete" (lambda (workbench)
-                         (when (workbench-channel workbench)
-                            (workbench-delete-channel workbench (workbench-channel workbench))))))
+        (cons "new" 'workbench-new-channel))
   "A list of the commands that open a view of the window if they are given no argument. Each entry is (NAME . FUNCTION). FUNCTION is called with the workbench and opens the view. In the terminal, these commands open a picker or a page.")
 
 (defparameter *terminal-only-commands*
@@ -777,6 +850,8 @@ composer until the agent takes it up."
        nil)
       ((and start-p (workbench--first-submission workbench))
        nil)
+      ((workbench--delete-input-p workbench trimmed)
+       t)
       ;; Open the view of the window for commands that open a picker in the terminal.
       ((and (not first-p)
             (multiple-value-bind (name arguments-p) (command-text-name trimmed)
@@ -841,14 +916,17 @@ composer until the agent takes it up."
 (defun workbench-invoke (workbench name input &key provider)
   "Run NAME with INPUT. For a model selection include the chosen PROVIDER."
   (let ((session (workbench-session workbench)))
-    (if (and session (workbench-attached-p workbench))
-        (session-operation session "_autolith/invoke"
-                           :params  (portable-object "operation" name "arguments"
-                                                     (if provider (list input :provider provider) (list input)))
-                           :request (list ':invoke name input))
-        (progn
-          (setf (workbench-notice workbench) "Not attached to a channel yet.")
-          (workbench-redraw workbench))))
+    (cond
+      ((string-equal name "delete")
+       (workbench-delete-channel workbench (and (plusp (length input)) input)))
+      ((and session (workbench-attached-p workbench))
+       (session-operation session "_autolith/invoke"
+                          :params  (portable-object "operation" name "arguments"
+                                                    (if provider (list input :provider provider) (list input)))
+                          :request (list ':invoke name input)))
+      (t
+       (setf (workbench-notice workbench) "Not attached to a channel yet.")
+       (workbench-redraw workbench))))
   nil)
 
 (-> workbench-set-setting (workbench string t) null)
@@ -973,9 +1051,9 @@ composer until the agent takes it up."
     (setf (workbench-state workbench)
           (cons ':object
                 (append (rest update)
-                        (loop for (key value) on (rest known) by #'cddr
+                        (loop for (key value) on (rest known) by (lambda (tail) (rest (rest tail)))
                               unless (portable-member-p update key) append (list key value)))))
-    (loop for (key value) on state by #'cddr
+    (loop for (key value) on state by (lambda (tail) (rest (rest tail)))
           for mapped = (second (assoc key '((:turn-state :state) (:turn-token :turn-token)
                                             (:workspace :cwd) (:permission-mode :permission-mode)
                                             (:title :conversation-title) (:model :model)
@@ -1057,7 +1135,10 @@ composer until the agent takes it up."
 (-> workbench--attachment-event (workbench attachment-event) null)
 (defun workbench--attachment-event (workbench event)
   "Update the state of the attachment to the channel shown from EVENT."
-  (let ((detail (attachment-event-detail event)))
+  (let* ((detail        (attachment-event-detail event))
+         (request       (attachment-event-deletion-request event))
+         (deletion      (workbench--deletion workbench))
+         (provisional-p (and request (eq request deletion))))
     (ecase (attachment-event-state event)
       (:opening
        (setf (workbench-attachment workbench) ':opening
@@ -1080,20 +1161,37 @@ composer until the agent takes it up."
              (workbench-progress workbench)   nil
              (workbench-failure workbench)    (or detail "The channel could not be opened.")))
       (:closed
-       (setf (workbench--first-submission workbench) nil
-             (workbench-attachment workbench) ':closed
-             (workbench-working-p workbench)  nil
-             (workbench-approval workbench)   nil
-             (workbench-failure workbench)    (or (workbench-failure workbench) detail "The channel closed.")))))
+       (unless (and request deletion (not provisional-p))
+         (setf (workbench--first-submission workbench) nil
+               (workbench-attachment workbench) ':closed
+               (workbench-working-p workbench)  nil
+               (workbench-approval workbench)   nil
+               (workbench-failure workbench)
+               (cond (provisional-p
+                      "Waiting for the deletion result.")
+                     (request
+                      (or (workbench-failure workbench) (workbench-notice workbench)))
+                     (t
+                      (or (and (stringp detail) detail) "The channel closed."))))))))
   nil)
 
-(-> workbench--follow-deletion (workbench list) null)
-(defun workbench--follow-deletion (workbench result)
-  "Leave a deleted channel for the destination in the owned invocation RESULT."
-  (let ((destination (portable-get result "destination")))
-    (when (and (equal (portable-get result "deletion") "accepted")
-               (autolith::identifier-p destination))
-      (workbench-open workbench :channel destination)))
+(-> workbench--follow-deletion (workbench result-event) null)
+(defun workbench--follow-deletion (workbench event)
+  "Apply a receipt for the exact pending deletion. Reopen a refused source only if it exists."
+  (when (eq (result-event-request event) (workbench--deletion workbench))
+    (setf (workbench--deletion workbench) nil)
+    (let ((value (result-event-value event)))
+      (cond
+        ((eq (result-event-outcome event) ':ok)
+         (if (getf value :destination)
+             (workbench-open workbench :channel (getf value :destination))
+             (setf (workbench-notice workbench) "The channel was deleted.")))
+        (t
+         (when (and (eq (result-event-outcome event) ':condition) value)
+           (workbench-open workbench :channel value))
+         (when (eq (workbench-attachment workbench) ':closed)
+           (setf (workbench-failure workbench) (result-event-report event)))
+         (setf (workbench-notice workbench) (result-event-report event))))))
   nil)
 
 (-> workbench--result-event (workbench result-event) boolean)
@@ -1106,6 +1204,10 @@ composer until the agent takes it up."
     (when (stringp request)
       (workbench--refreshed workbench request))
     (cond
+      ((and (consp request) (eq (first request) ':resolve-deletion))
+       (workbench--offer-deletion workbench event))
+      ((and (consp request) (eq (first request) ':delete-channel))
+       (workbench--follow-deletion workbench event))
       ((and (eq (result-event-outcome event) ':unknown)
             (not (and (consp request) (eq (first request) ':submit))))
        (setf (workbench-notice workbench) (result-event-report event)))
@@ -1147,9 +1249,7 @@ composer until the agent takes it up."
                        (or (result-event-report event) "the channel refused.")))))
       ((and (consp request) (eq (first request) ':invoke))
        (if ok-p
-           (if (equal (second request) "delete")
-               (workbench--follow-deletion workbench value)
-               (workbench-refresh workbench "_autolith/state" "_autolith/settings"))
+           (workbench-refresh workbench "_autolith/state" "_autolith/settings")
            (setf (workbench-notice workbench)
                  (format nil "(~A ~A) failed: ~A" (second request) (third request)
                          (or (result-event-report event) "the channel refused it")))))
@@ -1212,8 +1312,6 @@ composer until the agent takes it up."
                        (remove pending (workbench-pending workbench) :test #'eq))))))
        (unless (some #'fourth (workbench-pending workbench))
          (setf (workbench--early-work workbench) nil))
-       (when (and ok-p (eq (getf value :kind) ':channel-deletion))
-         (workbench--follow-deletion workbench (session--portable-value (getf value :result))))
        (unless ok-p
          (setf (workbench-notice workbench)
                (or (result-event-report event) "could not send the message"))))

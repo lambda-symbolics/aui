@@ -39,3 +39,59 @@
       (fiveam:is (equal "review" (portable-get (portable-get (workbench-state workbench) "annealingProgress") "phase")))
       (workbench--native-state workbench '(:annealing-progress nil))
       (fiveam:is (null (portable-get (workbench-state workbench) "annealingProgress"))))))
+
+
+(fiveam:test delete-command-is-intercepted-before-first-submission
+  (let ((workbench (make-instance 'workbench)))
+    (fiveam:is (workbench-submit workbench "(delete)" :start-p t))
+    (fiveam:is (null (workbench--first-submission workbench)))))
+
+(fiveam:test only-the-current-deletion-result-settles-the-request
+  (let ((workbench (make-instance 'workbench))
+        (request   (list ':delete-channel)))
+    (setf (workbench--deletion workbench) request)
+    (workbench--result-event
+     workbench (make-instance 'result-event :request (copy-list request) :outcome ':ok))
+    (fiveam:is (eq request (workbench--deletion workbench)))
+    (workbench--result-event
+     workbench (make-instance 'result-event :request request :outcome ':ok
+                                            :value '(:status :deleted :source "source" :target "target"
+                                                     :operation-id "op-1")))
+    (fiveam:is (null (workbench--deletion workbench)))))
+
+(fiveam:test deletion-close-correlation-does-not-confirm-success
+  (dolist (kind '(:matching :different :transport))
+    (let ((workbench (make-instance 'workbench))
+          (request   (list ':delete-channel))
+          (report    "Native transport was lost."))
+      (setf (workbench--deletion workbench) request
+            (workbench-attachment workbench) ':attached)
+      (workbench--attachment-event
+       workbench (make-instance 'attachment-event :state ':closed
+                                :detail                  (when (eq kind ':transport) report)
+                                :deletion-request        (case kind
+                                                           (:matching
+                                                            request)
+                                                           (:different
+                                                            (copy-list request)))))
+      (fiveam:is (eq request (workbench--deletion workbench)))
+      (fiveam:is (eq (if (eq kind ':different) ':attached ':closed)
+                     (workbench-attachment workbench))))))
+
+(fiveam:test deletion-refusal-before-or-after-the-provisional-close
+  (dolist (close-first-p '(nil t))
+    (let* ((workbench (make-instance 'workbench))
+           (request   (list ':delete-channel))
+           (report    "The server refused Delete.")
+           (close     (make-instance 'attachment-event :state ':closed :deletion-request request))
+           (result    (make-instance 'result-event :request request :outcome ':condition :report report)))
+      (setf (workbench--deletion workbench) request
+            (workbench-attachment workbench) ':attached)
+      (when close-first-p
+        (workbench--attachment-event workbench close))
+      (workbench--result-event workbench result)
+      (unless close-first-p
+        (workbench--attachment-event workbench close))
+      (fiveam:is (eq ':closed (workbench-attachment workbench)))
+      (fiveam:is (null (workbench--deletion workbench)))
+      (fiveam:is (stringp (workbench-failure workbench))))))

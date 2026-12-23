@@ -547,61 +547,159 @@ not be changed by the exercise."
 
 (-> exercise-live--native-delete (workbench) null)
 (defun exercise-live--native-delete (workbench)
-  "Dismiss deletion once, then confirm it from the channel being deleted."
-  (let* ((channel (workbench-channel workbench))
-         (world   (workbench-world workbench))
-         (parent  (world-request world ':resolve :designator channel))
-         (child   (exercise-live--delete-child workbench)))
-    (exercise-expect "the server can resolve a child registered after its parent was looked up"
-                     (and (equal channel (getf parent :channel-id))
-                          (equal child (getf (world-request world ':resolve :designator child) :channel-id))))
-    (exercise-expect "the saved child has history before it is opened"
-                     (getf (world-request world ':history :channel-id child :limit 1) :records))
-    (dolist (action '(:cancel :choose))
+  "Exercise native Delete and the older server refusal path."
+  (let* ((channel       (workbench-channel workbench))
+         (world         (workbench-world workbench))
+         (configuration (world-configuration world))
+         (root          (concatenate 'string (exercise-live--world-root) "/"))
+         (old-server-p  (equal "1" (uiop:getenvp "AUI_EXERCISE_OLD_SERVER")))
+         (parent        (and (not old-server-p)
+                             (world-request world ':resolve :designator channel)))
+         (child         (exercise-live--delete-child workbench))
+         (identity      (autolith::conversation-pathname-for-id configuration child)))
+    (exercise-expect "the selected channel is a temporary-world channel"
+                     (and (not (sidebar--home-p workbench channel))
+                          (autolith::world-channel-find (autolith::world-load configuration) channel)
+                          (uiop:string-prefix-p root
+                                                (namestring
+                                                 (autolith::conversation-pathname-for-id configuration channel)))))
+    (when parent
+      (exercise-expect "the current server resolves the selected channel"
+                       (equal channel (getf parent :channel-id))))
+    (exercise-expect
+     (if old-server-p
+         "the old server catalogue contains the saved child"
+         "the current server catalogue contains the saved child")
+     (exercise-live--until
+      workbench
+      (lambda ()
+         (find child (world-channel-rows world)
+               :test #'equal
+               :key  (lambda (row) (getf row :id))))
+      :seconds 30))
+    (exercise-expect
+     "the saved child has history before it is opened"
+     (exercise-live--until
+      workbench
+      (lambda ()
+        (getf (world-request world ':history :channel-id child :limit 1) :records))
+      :seconds 30))
+    (when old-server-p
+      (let* ((session (workbench-session workbench))
+             (route   (session-deletion-route session))
+             (report  nil))
+        (workbench-delete-channel workbench channel)
+        (let ((overlay (workbench-overlay workbench)))
+          (exercise-expect
+           "the old server refuses Delete without confirmation"
+           (exercise-live--until
+            workbench
+            (lambda ()
+              (and overlay report
+                   (equal (notice-text report) (workbench-notice workbench))
+                   (null (workbench-overlay workbench))
+                   (null (workbench--deletion workbench))
+                   (workbench-attached-p workbench)
+                   (eq session (workbench-session workbench))
+                   (eq route (session-deletion-route session))
+                   (equal channel (workbench-channel workbench))
+                   (autolith::world-channel-find (autolith::world-load configuration) channel)
+                   (autolith::world-channel-find (autolith::world-load configuration) child)
+                   (autolith::conversation-storage-active-pathname identity)))
+            :observe (lambda (event)
+                         (when (typep event 'result-event)
+                           (let ((request (result-event-request event)))
+                             (when (and (consp request)
+                                        (eq ':resolve-deletion (first request))
+                                        (eq route (second request))
+                                        (eq overlay (third request))
+                                        (eq ':condition (result-event-outcome event)))
+                               (setf report (result-event-report event))))))
+            :seconds 30))))
+      (return-from exercise-live--native-delete nil))
+    (dolist (action '(:cancel :delete))
       (exercise--draw workbench)
-      (exercise-expect "click Delete in the channel toolbar" (exercise--click workbench ':delete-channel))
-      (exercise-expect "a confirmation request arrives from the server"
-                       (exercise-live--until workbench
-                                             (lambda () (eq (getf (workbench-approval workbench) :kind)
-                                                            ':channel-deletion))))
-      (let ((option (find-if (lambda (item)
-                              (if (eq action ':cancel) (eq (getf item :action) action)
-                                  (equal (getf item :value) "remove")))
-                            (getf (workbench-approval workbench) :options))))
+      (exercise-expect "click Delete in the channel toolbar"
+                       (exercise--click workbench ':delete-channel))
+      (exercise-expect "the current server uses the local Delete picker"
+                       (exercise-live--until
+                        workbench
+                        (lambda ()
+                          (let ((overlay (workbench-overlay workbench)))
+                            (and overlay
+                                 (eq (overlay-kind overlay) ':picker)
+                                 (equal '("Cancel" "Delete")
+                                        (mapcar #'choice-label (overlay-choices overlay))))))
+                        :seconds 5))
+      (let ((choice (find action (overlay-choices (workbench-overlay workbench))
+                          :key #'choice-value)))
         (exercise--draw workbench)
-        (exercise-expect "click the selected option in the confirmation prompt"
-                         (and option (exercise--click workbench (list ':approval (getf option :action)
-                                                                       (getf option :value))))))
-      (when (eq action ':cancel)
-        (exercise-expect "dismissing Delete leaves the channel open"
-                         (exercise-live--until workbench
-                                               (lambda ()
-                                                 (and (null (workbench-approval workbench))
-                                                      (workbench-attached-p workbench)
-                                                      (equal channel (workbench-channel workbench))))))))
-    (exercise-expect "confirming Delete opens the inbox and removes the old channel"
-                     (exercise-live--until workbench
-                                           (lambda ()
-                                             (and (workbench-attached-p workbench)
-                                                  (sidebar--home-p workbench (workbench-channel workbench))
-                                                  (not (find channel (sidebar-entries workbench) :test #'equal
-                                                             :key                                      (lambda (row) (getf row :id))))))))
-    (let* ((configuration (world-configuration world))
-           (identity      (autolith::conversation-pathname-for-id configuration child)))
-      (exercise-expect "the child is gone from the catalogue"
-                       (exercise-live--until workbench
-                                             (lambda ()
-                                               (not (autolith::world-channel-find
-                                                     (autolith::world-load configuration) child)))))
-      (exercise-expect "the saved history of the child is gone"
-                       (exercise-live--until workbench
-                                             (lambda ()
-                                               (null (autolith::conversation-storage-active-pathname identity))))))
+        (exercise-expect "click the selected option in the local Delete picker"
+                         (and choice
+                              (exercise--click
+                               workbench
+                               (list ':choice
+                                     (position choice (overlay-choices (workbench-overlay workbench))))))))
+      (if (eq action ':cancel)
+          (exercise-expect "dismissing Delete leaves the durable source and child intact"
+                           (exercise-live--until
+                            workbench
+                            (lambda ()
+                              (and (null (workbench-overlay workbench))
+                                   (workbench-attached-p workbench)
+                                   (equal channel (workbench-channel workbench))
+                                   (autolith::world-channel-find
+                                    (autolith::world-load configuration) channel)
+                                   (autolith::world-channel-find
+                                    (autolith::world-load configuration) child)
+                                   (autolith::conversation-storage-active-pathname identity)))))
+          (let ((request (workbench--deletion workbench))
+                (receipt nil))
+            (exercise-expect
+             "the native Delete receipt is observed before the inbox opens"
+             (exercise-live--until
+              workbench (lambda () (not (null receipt)))
+              :observe (lambda (event)
+                         (when (and request
+                                    (typep event 'result-event)
+                                    (eq request (result-event-request event))
+                                    (eq ':ok (result-event-outcome event))
+                                    (equal channel (workbench-channel workbench)))
+                           (setf receipt (result-event-value event))))
+              :seconds 30))
+            (exercise-expect "the receipt identifies the deleted channel and names a destination"
+                             (and (equal channel (getf receipt :source))
+                                  (equal channel (getf receipt :target))
+                                  (stringp (getf receipt :operation-id))
+                                  (stringp (getf receipt :destination))))
+            (exercise-expect "confirming Delete opens the inbox and removes the old channel"
+                             (exercise-live--until
+                              workbench
+                              (lambda ()
+                                (and (workbench-attached-p workbench)
+                                     (equal (getf receipt :destination) (workbench-channel workbench))
+                                     (sidebar--home-p workbench (workbench-channel workbench))
+                                     (not (find channel (sidebar-entries workbench)
+                                                :test #'equal
+                                                :key  (lambda (row) (getf row :id)))))))))))
+    (exercise-expect "the child is gone from the catalogue"
+                     (exercise-live--until
+                      workbench
+                      (lambda ()
+                        (not (autolith::world-channel-find
+                              (autolith::world-load configuration) child)))))
+    (exercise-expect "the saved history of the child is gone"
+                     (exercise-live--until
+                      workbench
+                      (lambda ()
+                        (null (autolith::conversation-storage-active-pathname identity)))))
     (workbench-delete-channel workbench (workbench-channel workbench))
     (exercise-expect "the inbox cannot be deleted"
-                     (and (equal (workbench-notice workbench) "the inbox cannot be deleted")
-                          (null (workbench-approval workbench)))))
-  nil)
+                     (exercise-live--until
+                      workbench
+                      (lambda ()
+                        (and (equal (workbench-notice workbench) "the inbox cannot be deleted")
+                             (null (workbench-approval workbench))))))))
 
 (-> exercise-live--launcher (workbench string string) null)
 (defun exercise-live--launcher (workbench root directory)

@@ -31,6 +31,10 @@ while IFS= read -r file; do
 done < "$release/share/aui/manifest"
 env -u DISPLAY -u WAYLAND_DISPLAY "$release/bin/aui" --help > "$shots/help.txt"
 env -u DISPLAY -u WAYLAND_DISPLAY "$release/bin/aui" --version > "$shots/version.txt"
+env -u DISPLAY -u WAYLAND_DISPLAY "$release/bin/autolith" models --help > "$world/autolith-models-help"
+env -u DISPLAY -u WAYLAND_DISPLAY "$release/bin/aui" models --help > "$world/aui-models-help"
+test -s "$world/autolith-models-help"
+cmp "$world/autolith-models-help" "$world/aui-models-help"
 case $(uname -s) in
   Darwin) library=liblightfast.dylib ;;
   *) library=liblightfast.so ;;

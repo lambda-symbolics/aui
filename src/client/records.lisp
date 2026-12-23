@@ -392,7 +392,7 @@ Return T if the names were added."
   "Return the text of the spans in the side status RECORD."
   (with-output-to-string (stream)
     (dolist (span (getf (rest record) :spans))
-      (let ((text (if (consp span) (autolith::terminal-span-text span) span)))
+      (let ((text (if (consp span) (rest span) span)))
         (when (stringp text)
           (write-string text stream))))))
 

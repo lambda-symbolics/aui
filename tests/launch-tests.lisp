@@ -44,12 +44,17 @@
   (fiveam:is (null (launch--parse-size "0x600")))
   (fiveam:is (null (launch--parse-size nil))))
 
-(fiveam:test include-autolith-subcommands-once
+(fiveam:test include-only-graphical-command
   (let ((names (mapcar #'clingon:command-name (clingon:command-sub-commands (launch-command)))))
     (fiveam:is (member "open" names :test #'string=))
-    (fiveam:is (member "status" names :test #'string=))
-    (fiveam:is (member "auth" names :test #'string=))
+    (fiveam:is (not (member "status" names :test #'string=)))
+    (fiveam:is (not (member "auth" names :test #'string=)))
     (fiveam:is (= 1 (count "open" names :test #'string=)))))
+
+(fiveam:test terminal-handoff-preserves-arguments
+  (let ((command (launch--read '("models" "--plain"))))
+    (fiveam:is (launch--windowless-p command))
+    (fiveam:is (equal '("models" "--plain") (clingon:command-arguments command)))))
 
 (fiveam:test distinguish-windowless-commands
   (fiveam:is (launch--windowless-p (launch--read '("models"))))
@@ -59,9 +64,52 @@
   (fiveam:is (not (launch--windowless-p (launch--read '("open")))))
   (fiveam:is (not (launch--windowless-p (launch--read '("--model" "some-model"))))))
 
-(fiveam:test reject-window-options-for-windowless-commands
-  (fiveam:signals client-error
-    (launch-parse '("--size" "800x600" "models"))))
+(fiveam:test canonical-terminal-boundaries
+  (dolist (arguments '(("--site-config-root" "X" "status")
+                       ("--site-config-root=X" "status")
+                       ("-C" "X" "status")
+                       ("aui" "status")
+                       ("--" "status" "--plain")
+                       ("--pristine" "open")))
+    (let ((command (launch--read arguments)))
+      (fiveam:is (launch--windowless-p command))))
+  (let ((command (launch--read '("--site-config-root" "X" "open"))))
+    (fiveam:is (not (launch--windowless-p command)))
+    (fiveam:is (string= "open" (clingon:command-name command)))))
+
+(fiveam:test canonical-graphical-default
+  (let ((command (launch--read nil)))
+    (fiveam:is (not (launch--windowless-p command)))
+    (fiveam:is (string= "aui" (clingon:command-name command)))
+    (fiveam:is (null (clingon:command-arguments command)))))
+
+(fiveam:test synthetic-program-token-is-terminal
+  (let ((command (launch--read '("aui"))))
+    (fiveam:is (launch--windowless-p command))
+    (fiveam:is (equal '("aui") (clingon:command-arguments command)))))
+
+(fiveam:test separator-preserves-terminal-tail
+  (let ((command (launch--read '("--" "status" "--plain"))))
+    (fiveam:is (launch--windowless-p command))
+    (fiveam:is (equal '("status" "--plain") (clingon:command-arguments command)))))
+
+(fiveam:test terminal-handoff-forwards-original-arguments
+  (dolist (arguments '(("--site-config-root" "X" "status")
+                       ("-C" "X" "status")
+                       ("--" "status" "--plain")
+                       ("models" "--help")
+                       ("models" "--version")
+                       ("models" "--size")
+                       ("--pristine" "open" "--help")))
+    (let ((received nil)
+          (original (symbol-function 'launch--become-autolith)))
+      (unwind-protect
+           (progn
+             (setf (symbol-function 'launch--become-autolith)
+                   (lambda (forwarded) (setf received forwarded) nil))
+             (launch-parse arguments)
+             (fiveam:is (equal arguments received)))
+        (setf (symbol-function 'launch--become-autolith) original)))))
 
 (fiveam:test the-autolith-program-is-the-one-built-against
   (fiveam:is (probe-file (installation-program))))

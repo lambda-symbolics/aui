@@ -16,6 +16,81 @@
                                           :generation 1 :identifier "channel")))
     (funcall function session (make-instance 'session-subscription :session session :identifier "channel") queue)))
 
+(fiveam:test deletion-route-waits-for-the-session-lock
+  (test-call-with-session
+   (lambda (session subscription queue)
+     (declare (ignore queue))
+     (let ((monitor   (bordeaux-threads:make-lock "AUI deletion test"))
+           (condition (bordeaux-threads:make-condition-variable :name "AUI deletion test"))
+           (started   nil)
+           (result    ':pending)
+           (thread    nil))
+       (bordeaux-threads:with-lock-held ((session--lock session))
+         (setf (session--subscription session) subscription
+               thread (bordeaux-threads:make-thread
+                       (lambda ()
+                          (bordeaux-threads:with-lock-held (monitor)
+                           (setf started t)
+                           (bordeaux-threads:condition-notify condition))
+                         (setf result (session-deletion-route session)))
+                       :name "AUI deletion test"))
+         (bordeaux-threads:with-lock-held (monitor)
+          (loop until started
+                do (bordeaux-threads:condition-wait condition monitor)))
+         (fiveam:is (eq ':pending result)))
+       (bordeaux-threads:join-thread thread)
+       (fiveam:is (null result))))))
+
+(fiveam:test deletion-admission-establishes-correlation-before-fast-close
+  (test-call-with-session
+   (lambda (session subscription queue)
+     (let* ((route            (autolith-protocol:make-world-mux-route
+                                :connection ':connection
+                                :channel-id "channel"))
+            (request          (list ':delete "request"))
+            (ticket           (autolith-protocol::make-world-mux-ticket :operation-id "operation-1"))
+            (monitor          (bordeaux-threads:make-lock "AUI immediate deletion test"))
+            (condition        (bordeaux-threads:make-condition-variable :name "AUI immediate deletion test"))
+            (callback-ready   nil)
+            (release-callback nil)
+            (callback-thread  nil)
+            (original-begin   (symbol-function 'autolith-protocol:world-mux-begin-call)))
+       (setf (session--subscription session) subscription
+             (autolith-protocol:channel-subscription-route subscription) route)
+       (unwind-protect
+           (progn
+             (setf (symbol-function 'autolith-protocol:world-mux-begin-call)
+                   (lambda (&rest arguments)
+                     (declare (ignore arguments))
+                     (bordeaux-threads:with-lock-held (monitor)
+                      (setf release-callback t)
+                      (bordeaux-threads:condition-notify condition))
+                     ticket))
+             (setf callback-thread
+                   (bordeaux-threads:make-thread
+                    (lambda ()
+                       (bordeaux-threads:with-lock-held (monitor)
+                        (setf callback-ready t)
+                        (bordeaux-threads:condition-notify condition)
+                        (loop until release-callback
+                              do (bordeaux-threads:condition-wait condition monitor)))
+                      (autolith::channel-subscription-forget
+                       subscription
+                       :reason '(:reason :deletion-pending
+                                  :data (:operation-id "operation-1"))))))
+             (bordeaux-threads:with-lock-held (monitor)
+              (loop until callback-ready
+                    do (bordeaux-threads:condition-wait condition monitor)))
+             (fiveam:is (eq ticket
+                            (session--begin-deletion-call session route ':delete-channel
+                                                          :request request)))
+             (bordeaux-threads:join-thread callback-thread)
+             (let ((event (first (ui-queue-drain queue))))
+               (fiveam:is (typep event 'attachment-event))
+               (fiveam:is (null (attachment-event-detail event)))
+               (fiveam:is (equal request (attachment-event-deletion-request event)))))
+         (setf (symbol-function 'autolith-protocol:world-mux-begin-call) original-begin))))))
+
 (fiveam:test snapshot-and-stream-arrive-in-order-before-the-ready-interactions
   (test-call-with-session
    (lambda (session subscription queue)
@@ -115,16 +190,18 @@
        (fiveam:is (null (session--complete-interaction
                          subscription (list* :revision 3 (alexandria:remove-from-plist descriptor :revision)))))))))
 
-(fiveam:test sidebar-visible-rows-and-full-channel-rows-follow-the-shared-index
-  (let* ((world   (make-instance 'world))
-         (sidebar (autolith::world-sidebar-create (constantly nil)))
-         (inputs  '(:topology ((:kind :workspace :key "workspace" :name "Workspace" :path "/workspace/")
-                               (:kind :channel :channel-id "a" :name "parent" :path "/workspace/" :depth 0 :rank 0)
-                               (:kind :channel :channel-id "b" :name "child" :parent "a" :path "/workspace/"
-                                :depth 1 :rank 1))
-                    :statuses ((:channel-id "a" :state :working) (:channel-id "b" :state :idle)))))
-    (setf (world--sidebar world) sidebar)
-    (autolith::world-sidebar--take sidebar inputs)
+(fiveam:test sidebar-folds-server-display-rows-without-losing-channel-parentage
+  (let* ((world    (make-instance 'world))
+         (source   (list :test-connection))
+         (snapshot (make-catalogue-snapshot
+                    :topology '((:kind :workspace :key "workspace" :name "Workspace" :path "/workspace/")
+                                (:kind :channel :channel-id "a" :name "parent" :path "/workspace/" :depth 0 :rank 0)
+                                (:kind :channel :channel-id "b" :name "child" :parent "a" :path "/workspace/"
+                                 :depth 1 :rank 1))
+                    :statuses '((:channel-id "a" :state :working) (:channel-id "b" :state :idle)))))
+    (setf (world--catalogue-source world) source
+          (world--catalogue-latest world) (cons snapshot source))
+    (fiveam:is (world-refresh world))
     (fiveam:is (equal '(nil "a") (mapcar (lambda (row) (getf row :id)) (world-entries world))))
     (let ((rows (world-channel-rows world)))
       (fiveam:is (equal '("a" "b") (mapcar (lambda (row) (getf row :id)) rows)))
@@ -136,4 +213,25 @@
     (fiveam:is (getf (third (world-entries world)) :current-p))
     (world-toggle-node world "workspace")
     (fiveam:is (= 1 (length (world-entries world))))
-    (fiveam:is (equal '("a" "b") (mapcar (lambda (row) (getf row :id)) (world-channel-rows world))))))
+    (fiveam:is (equal '("b") (mapcar (lambda (row) (getf row :id))
+                                    (channel-descendants "a" (world-channel-rows world)))))))
+
+(fiveam:test catalogue-paging-restarts-stale-continuations-and-reuses-topology-for-status
+  (let* ((previous (make-catalogue-snapshot :revision 4 :topology-revision 3
+                                           :topology '((:kind :home :channel-id "old"))))
+         (pages    '((:kind :status :revision 5 :topology-revision 3 :offset 0 :next-offset 1
+                      :records ((:kind :status :channel-id "old")))
+                     (:kind :status :stale-p t)
+                     (:kind :full :revision 6 :topology-revision 6 :offset 0 :next-offset 1
+                      :records ((:kind :home :channel-id "home")))
+                     (:kind :full :revision 6 :topology-revision 6 :offset 1
+                      :records ((:kind :status :channel-id "home" :pending 2)))
+                     (:kind :status :revision 7 :topology-revision 6 :offset 0
+                      :records ((:kind :status :channel-id "home" :pending 3)))))
+         (calls    nil)
+         (request  (lambda (fields) (push fields calls) (pop pages)))
+         (full     (catalogue--read request previous))
+         (updated  (catalogue--read request full)))
+    (fiveam:is (equal '(4 5 nil 6 6) (mapcar (lambda (fields) (getf fields :revision)) (reverse calls))))
+    (fiveam:is (equal '((:kind :home :channel-id "home")) (catalogue-snapshot-topology updated)))
+    (fiveam:is (= 3 (getf (first (catalogue-snapshot-statuses updated)) :pending)))))

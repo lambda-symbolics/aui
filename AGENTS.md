@@ -22,8 +22,9 @@ pass before a commit.
 ## Autolith client
 
 Use the `autolith` system for world connections, channel subscriptions,
-sidebar data, conversation logs and command-line parsing. If a client operation
-is missing, ask for it upstream. Do not edit the Autolith checkout.
+server catalogue pages and conversation logs. AUI owns its channel list and
+command-line options. If a client operation is missing, ask for it upstream.
+Do not edit the Autolith checkout.
 
 ## Layout
 
