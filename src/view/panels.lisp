@@ -108,14 +108,17 @@ of a thing. Empty tabs contain a short note."
 (defun panel--show-read (workbench title &key read show)
   "Open an empty panel titled TITLE. Run READ on another thread, and call SHOW with the value of READ."
   (workbench-show-panel workbench title nil)
-  (workbench-run-aside workbench (list ':read title show) read)
+  (let ((overlay (workbench-overlay workbench)))
+    (workbench-run-aside workbench (list ':read title show overlay) read
+                         :generation (workbench-generation workbench)))
   nil)
 
 (-> panel-take-read (workbench list &key (:value t) (:report (or null string))) null)
 (defun panel-take-read (workbench request &key value report)
   "Show VALUE in the panel opened by REQUEST, if that panel is still shown. REPORT is the reason why nothing was read, or NIL."
-  (destructuring-bind (title show) (rest request)
-    (when (panel--shown-p workbench title)
+  (destructuring-bind (title show &optional overlay) (rest request)
+    (when (and (panel--shown-p workbench title)
+               (or (null overlay) (eq overlay (workbench-overlay workbench))))
       (if report
           (workbench-show-panel workbench title (panel--empty report))
           (funcall show value))))
