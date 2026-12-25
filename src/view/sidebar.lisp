@@ -161,6 +161,9 @@ Channels in open and closed groups are searched."
     (flet ((content ()
              (let ((mark-y (+ y (floor (- height 12) 2)))
                    (right  (- (+ x width) 10)))
+                (when (getf entry :children-p)
+                  (paint-mark (if (getf entry :open-p) ':open ':closed)
+                              (+ x indent -14) (+ y (floor (- height 10) 2)) :size 10))
                (paint-channel-state entry (+ x indent) mark-y)
                (when (plusp mentions)
                  (decf right (+ 6 (paint-badge (format nil "@~D" mentions) :right right :y y :height height))))
@@ -197,7 +200,18 @@ Channels in open and closed groups are searched."
                   :height  height
                   :action  (lambda () (sidebar--open workbench identifier))
                   :menu    (lambda () (sidebar--channel-menu workbench entry))
-                  :tooltip (channel-display-name identifier)))
+                  :tooltip (channel-display-name identifier))
+    (when (getf entry :children-p)
+      (stage-region stage (list ':channel-fold identifier)
+                    :x       (+ x indent -18)
+                    :y       y
+                    :width   18
+                    :height  height
+                    :action  (lambda ()
+                               (unless (workbench-demo-p workbench)
+                                 (world-toggle-node (workbench-world workbench) identifier))
+                               (workbench-redraw workbench))
+                    :tooltip (if (getf entry :open-p) "Collapse children" "Expand children"))))
   nil)
 
 (-> sidebar--paint-workspace (workbench stage list &key (:x integer) (:y integer) (:width integer)) null)
