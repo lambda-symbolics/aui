@@ -320,9 +320,12 @@ If BAND-P is true, a band of dither is drawn under the header."
 
 (-> chrome--elapsed (integer) string)
 (defun chrome--elapsed (seconds)
-  "Return SECONDS as minutes and seconds."
-  (multiple-value-bind (minutes rest) (floor seconds 60)
-    (format nil "~D:~2,'0D" minutes rest)))
+  "Return SECONDS as H:MM:SS, or MM:SS below an hour."
+  (multiple-value-bind (hours remainder) (floor (max 0 seconds) 3600)
+    (multiple-value-bind (minutes seconds) (floor remainder 60)
+      (if (plusp hours)
+          (format nil "~D:~2,'0D:~2,'0D" hours minutes seconds)
+          (format nil "~2,'0D:~2,'0D" minutes seconds)))))
 
 (-> chrome--worked-seconds (workbench &optional integer) (or null integer))
 (defun chrome--worked-seconds (workbench &optional (now (get-internal-real-time)))
