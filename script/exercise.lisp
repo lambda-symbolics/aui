@@ -275,7 +275,7 @@
         (document-scroll-to-entry document message)
         (exercise--draw workbench)
         (exercise-expect "an open agent message has a link to the channel of the sender"
-                         (exercise--region workbench (list ':entry-channel (entry-identifier message))))
+                         (exercise--region workbench (list ':row-link (list ':entry (entry-identifier message)) 1)))
         (exercise-expect "clicking an agent message closes it"
                          (and (exercise--click workbench (list ':entry (entry-identifier message)))
                               (not (entry-expanded-p message)))))

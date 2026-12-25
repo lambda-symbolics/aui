@@ -118,22 +118,19 @@ The text is Markdown, and the line breaks in it are kept."
          (row        (make-instance 'row-block
                                     :identifier (list ':entry (entry-identifier entry))
                                     :mark       (if expanded-p ':open ':closed)
-                                    :title      (list (make-span (user-entry-sender entry) (text-style ':label-bold))
-                                                      (make-span (format nil "  ~A" (entries--one-line (user-entry-text entry))) nil))
-                                    :trailing   (and origin (channel-display-name origin))
+                                    :title      (append (list (make-span (user-entry-sender entry) (text-style ':label-bold)))
+                                                        (when origin
+                                                          (list (make-span (format nil " (~A)" (channel-display-name origin))
+                                                                           (text-style ':meta :color *blue*)
+                                                                           :link (when opener (lambda () (funcall opener origin))))))
+                                                        (list (make-span (format nil "  ~A" (entries--one-line (user-entry-text entry))) nil)))
                                     :style      (text-style ':label)
                                     :action     toggle :margin-top 12 :margin-bottom 6)))
     (cons row
           (when expanded-p
             (list (make-instance 'box-block
                                  :frame-p nil :padding-x 28 :padding-y 4 :margin-bottom 12
-                                 :children (append (entries--message-body entry)
-                                                   (when (and origin opener)
-                                                     (list (make-instance 'button-block
-                                                                          :identifier (list ':entry-channel (entry-identifier entry))
-                                                                          :label      (format nil "Go to ~A" (channel-display-name origin))
-                                                                          :action     (lambda () (funcall opener origin))
-                                                                          :margin-top 10))))))))))
+                                 :children (entries--message-body entry)))))))
 
 (defmethod entry-blocks ((entry user-entry) toggle)
   "Draw personal messages at the right and messages from other participants as collapsible rows."

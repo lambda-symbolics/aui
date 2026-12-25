@@ -469,6 +469,8 @@
          (text-x    (+ x (row-block--title-offset block)))
          (line-h    (+ 4 (text-style-line-height style)))
          (paragraph (row-block-paragraph block)))
+    (when (and stage action)
+      (stage-region stage (row-block-identifier block) :x x :y y :width width :height height :action action))
     (flet ((content ()
              (let ((mark   (row-block-mark block))
                    (mark-y (+ y (floor (- line-h *row-mark-size*) 2))))
@@ -485,11 +487,29 @@
                (let ((cursor   text-x)
                      (limit    (- (+ x width) trail-w 6))
                      (baseline (+ y 2 (text-baseline style))))
-                 (dolist (span (row-block-title block))
-                   (let* ((span-style (or (span-style span) style))
-                          (fitted     (text-fit (span-text span) span-style (max 0 (- limit cursor)))))
-                     (when (and (plusp (- limit cursor)) (plusp (length fitted)))
-                       (setf cursor (paint-text fitted cursor baseline :style span-style)))))))
+                 (loop for span in (row-block-title block)
+                       for index from 0
+                       for span-style = (or (span-style span) style)
+                       for fitted = (text-fit (span-text span) span-style (max 0 (- limit cursor)))
+                       for link = (span-link span)
+                       when (and (plusp (- limit cursor)) (plusp (length fitted)))
+                       do (let* ((identifier (list ':row-link (row-block-identifier block) index))
+                                 (link-hot-p (and stage link (stage-hot-p stage identifier)))
+                                 (end        (+ cursor (text-width fitted span-style))))
+                            (if link-hot-p
+                                (with-inversion (cursor y (- end cursor) line-h)
+                                  (paint-text fitted cursor baseline :style span-style))
+                                (paint-text fitted cursor baseline :style span-style))
+                            (when link
+                              (unless link-hot-p
+                                (paint-dither cursor y :width (- end cursor) :height line-h :step 2 :color (ground-color)))
+                              (when stage
+                                (stage-region stage identifier
+                                              :x cursor :y y :width (- end cursor) :height line-h
+                                              :action  (if (functionp link) link
+                                                           (let ((target link)) (lambda () (open-link target))))
+                                              :tooltip (and (stringp link) link))))
+                            (setf cursor end)))))
              (when trailing
                (paint-text-in trailing meta
                               :x      (- (+ x width) trail-w 6)
@@ -500,9 +520,8 @@
       (if hot-p
           (with-inversion (x y width height)
             (content))
-          (content)))
-    (when (and stage action)
-      (stage-region stage (row-block-identifier block) :x x :y y :width width :height height :action action))))
+          (content))))
+  nil)
 
 
 ;;;; -- Box --
