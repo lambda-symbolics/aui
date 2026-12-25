@@ -108,25 +108,29 @@
 (-> sheet-paint-prompt
     (workbench stage overlay &key (:x integer) (:y integer) (:width integer) (:height integer)) null)
 (defun sheet-paint-prompt (workbench stage overlay &key x y width height)
-  "Draw the content of the prompt OVERLAY below the title bar. It consists of the note, the frame of the field, and the OK and Cancel buttons."
-  (let* ((note   (overlay-note overlay))
-         (field  (overlay-input-box overlay (stage-width stage) (stage-height stage)))
-         (bottom (+ y height))
-         (button 92))
+  "Draw the note, text field, validation error and buttons of OVERLAY."
+  (let* ((note     (overlay-note overlay))
+         (editor-p (eq (overlay-kind overlay) ':editor))
+         (field    (overlay-input-box overlay (stage-width stage) (stage-height stage)))
+         (bottom   (+ y height))
+         (button   92))
     (when (and note (plusp (length note)))
       (let ((paragraph (make-paragraph (list (make-span note nil)) :style (text-style ':small))))
         (paragraph-layout paragraph (- width 32))
         (paragraph-paint paragraph (+ x 16) (+ y 14))))
     (destructuring-bind (field-x field-y field-width field-height) field
       (paint-frame (- field-x 5) (- field-y 3) :width (+ field-width 10) :height (+ field-height 6)))
-    (paint-button stage ':prompt-accept "OK"
+    (when (overlay-error overlay)
+      (paint-text-in (overlay-error overlay) (text-style ':meta :color *red*)
+                     :x (+ x 16) :y (- bottom 84) :width (- width 32) :height 32))
+    (paint-button stage ':prompt-accept (if editor-p "Save" "OK")
                   :x         (- (+ x width) button 14)
                   :y         (- bottom 46)
                   :width     button
                   :height    32
                   :primary-p t
                   :action    (lambda () (overlay-accept workbench))
-                  :tooltip   "Enter")
+                  :tooltip   (if editor-p "Save (Ctrl+Enter)" "Enter"))
     (paint-button stage ':prompt-cancel "Cancel"
                   :x       (- (+ x width) (* 2 button) 22)
                   :y       (- bottom 46)

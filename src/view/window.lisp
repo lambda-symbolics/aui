@@ -314,7 +314,7 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
          (overlay  (workbench-overlay workbench))
          (drawer-p (getf layout :drawer-p))
          (natives  (stage-natives stage)))
-    (destructuring-bind (editor filter query) natives
+    (destructuring-bind (editor filter query sheet-editor) natives
       (window--place editor
                      (destructuring-bind (x y box-width box-height) (getf layout :composer)
                        (composer-editor-box workbench :x x :y y :width box-width :height box-height))
@@ -324,8 +324,10 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
                        (declare (ignore box-height))
                        (list (+ x 17) (+ y 60) (- box-width 34) 30))
                      (and (not overlay) (or drawer-p (getf layout :docked-p))))
-      (let ((box (and overlay (overlay-input-box overlay width height))))
-        (window--place query (or box (list 0 0 1 1)) (and box t)))))
+      (let ((box       (and overlay (overlay-input-box overlay width height)))
+            (editing-p (and overlay (eq (overlay-kind overlay) ':editor))))
+        (window--place query (or box (list 0 0 1 1)) (and box (not editing-p)))
+        (window--place sheet-editor (or box (list 0 0 1 1)) (and box editing-p)))))
   nil)
 
 (-> window-focus-composer (workbench) null)
@@ -543,10 +545,11 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
 
 (-> window--make-natives (workbench t) list)
 (defun window--make-natives (workbench window)
-  "Create the editor of the composer, the filter field of the channel list and the field of the overlays in WINDOW. Return them in this order."
-  (let ((editor (lightfast:make-text-editor :parent window :x 0 :y 0 :width 200 :height 30))
-        (filter (lightfast:make-input :parent window :x 0 :y 0 :width 200 :height 30))
-        (query  (lightfast:make-input :parent window :x 0 :y 0 :width 200 :height 30)))
+  "Create the native composer, channel filter, overlay field and multiline overlay editor in WINDOW. Return them in this order."
+  (let ((editor       (lightfast:make-text-editor :parent window :x 0 :y 0 :width 200 :height 30))
+        (filter       (lightfast:make-input :parent window :x 0 :y 0 :width 200 :height 30))
+        (query        (lightfast:make-input :parent window :x 0 :y 0 :width 200 :height 30))
+        (sheet-editor (lightfast:make-text-editor :parent window :x 0 :y 0 :width 200 :height 30)))
     (lightfast:set-box editor lightfast:+box-flat-box+)
     (lightfast:set-text-font editor (theme-font ':serif))
     (lightfast:set-text-size editor 19)
@@ -622,7 +625,27 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
                                      (with-stage-guard ("A key in the list")
                                        (overlay-key workbench key)))
                             (lightfast:consume-event))))
-    (list editor filter query)))
+    (lightfast:set-box sheet-editor lightfast:+box-flat-box+)
+    (lightfast:set-text-font sheet-editor (theme-font ':mono))
+    (lightfast:set-text-size sheet-editor 16)
+    (lightfast:text-set-wrap sheet-editor ':bounds)
+    (lightfast:on sheet-editor
+                  (lambda (widget event value)
+                    (declare (ignore widget event value))
+                    (with-stage-guard ("Editing a setting")
+                      (let ((overlay (workbench-overlay workbench)))
+                        (when (and overlay (eq (overlay-kind overlay) ':editor))
+                         (setf (overlay-query overlay) (lightfast:value sheet-editor))
+                         (workbench-redraw workbench)))))
+                  :event lightfast:+event-change+)
+    (lightfast:on-input sheet-editor
+                        (lambda (widget event key)
+                          (declare (ignore widget event))
+                          (when (and (workbench-overlay workbench)
+                                     (with-stage-guard ("A key in the setting editor")
+                                       (overlay-key workbench key)))
+                            (lightfast:consume-event))))
+    (list editor filter query sheet-editor)))
 
 (-> window-toggle-theme (workbench) null)
 (defun window-toggle-theme (workbench)

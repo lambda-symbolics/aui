@@ -13,7 +13,7 @@
   ((kind
     :initarg       :kind
     :reader        overlay-kind
-    :type          (member :commands :settings :picker :menu :prompt :panel :board)
+    :type          (member :commands :settings :picker :menu :prompt :editor :panel :board)
     :documentation "The kind of the overlay.")
    (title
     :initarg       :title
@@ -55,6 +55,17 @@
     :reader        overlay-note
     :type          (or null string)
     :documentation "A sentence that says what a prompt asks for, or NIL.")
+   (validator
+    :initarg       :validator
+    :initform      nil
+    :reader        overlay-validator
+    :type          (or null function)
+    :documentation "The function that validates editor text and returns an error string or NIL.")
+   (error
+    :initform      nil
+    :accessor      overlay-error
+    :type          (or null string)
+    :documentation "The validation error shown below the editor, or NIL.")
    (content
     :initarg       :content
     :initform      nil
@@ -93,9 +104,13 @@
 
 (-> overlay--field (workbench) t)
 (defun overlay--field (workbench)
-  "Return the native text field of the overlays, or NIL if the window has no field yet."
-  (let ((stage (workbench-stage workbench)))
-    (and stage (third (stage-natives stage)))))
+  "Return the native text widget for the overlay shown, or NIL."
+  (let* ((stage   (workbench-stage workbench))
+         (overlay (workbench-overlay workbench)))
+    (and stage
+         (if (and overlay (eq (overlay-kind overlay) ':editor))
+             (fourth (stage-natives stage))
+             (third (stage-natives stage))))))
 
 (-> overlay--focus (workbench) null)
 (defun overlay--focus (workbench)
@@ -210,6 +225,25 @@ asked for."
                                :parent (overlay--returning workbench)))
   nil)
 
+(-> workbench-edit
+    (workbench string function &key (:note (or null string)) (:initial string)
+     (:validator (or null function))) null)
+(defun workbench-edit (workbench title action &key note (initial "") validator)
+  "Edit multiple lines of text under TITLE. Call ACTION with valid text on Save.
+
+VALIDATOR returns an error string or NIL. INITIAL is the text to edit, and NOTE
+is the explanation above the editor."
+  (overlay-open workbench
+                (make-instance 'overlay
+                               :kind      ':editor
+                               :title     title
+                               :note      note
+                               :query     initial
+                               :action    action
+                               :validator validator
+                               :parent    (overlay--returning workbench)))
+  nil)
+
 (-> workbench-show-panel (workbench string list) null)
 (defun workbench-show-panel (workbench title blocks)
   "Show BLOCKS in a panel titled TITLE. If BLOCKS is empty, the panel is shown as waiting for the content."
@@ -254,13 +288,20 @@ asked for."
 
 (-> overlay-accept (workbench) null)
 (defun overlay-accept (workbench)
-  "Close the prompt shown and call the action of the prompt with the answer."
-  (let* ((overlay (workbench-overlay workbench))
-         (action  (overlay-action overlay))
-         (answer  (overlay-query overlay)))
-    (overlay-dismiss workbench)
-    (when action
-      (funcall action answer)))
+  "Validate the answer of the prompt or editor, then close it and call its action."
+  (let* ((overlay   (workbench-overlay workbench))
+         (action    (overlay-action overlay))
+         (answer    (overlay-query overlay))
+         (validator (overlay-validator overlay))
+         (error     (and validator (funcall validator answer))))
+    (if error
+        (progn
+          (setf (overlay-error overlay) error)
+          (workbench-redraw workbench))
+        (progn
+          (overlay-dismiss workbench)
+          (when action
+            (funcall action answer)))))
   nil)
 
 
@@ -333,6 +374,8 @@ asked for."
                                  (floor (- stage-height 96 top 8) *choice-row-height*)
                                  16))))
          (centered width (+ top (* rows *choice-row-height*) 8))))
+      (:editor
+       (centered (min 800 (- stage-width 48)) (min 640 (- stage-height 96))))
       (:prompt
        (let ((width (min 560 (- stage-width 48))))
          (centered width
@@ -353,13 +396,16 @@ asked for."
 (defun overlay-input-box (overlay stage-width stage-height)
   "Return the box (X Y WIDTH HEIGHT) of the field of OVERLAY, or NIL if OVERLAY has no field."
   (destructuring-bind (x y width height) (overlay-box overlay stage-width stage-height)
-    (declare (ignore height))
     (case (overlay-kind overlay)
       ((:commands :settings)
        (list (+ x 17) (+ y 28 13) (- width 34) 30))
       (:picker
        (and (overlay--filter-p overlay)
             (list (+ x 17) (+ y 28 13) (- width 34) 30)))
+      (:editor
+       (let* ((note (overlay--note-height overlay (- width 32)))
+              (top  (+ y 28 14 (if (plusp note) (+ note 10) 0) 3)))
+         (list (+ x 17) top (- width 34) (max 30 (- (+ y height) top 92)))))
       (:prompt
        (let ((note (overlay--note-height overlay (- width 32))))
          (list (+ x 17) (+ y 28 14 (if (plusp note) (+ note 10) 0) 3) (- width 34) 30)))
@@ -402,7 +448,7 @@ asked for."
                         :mark    ':cross
                         :action  (lambda () (overlay-dismiss workbench))
                         :tooltip "Close (Esc)"))
-        (when (and field (not (eq kind ':prompt)))
+        (when (and field (not (member kind '(:prompt :editor))))
           (paint-frame (+ x 12) (+ y bar 10) :width (- width 24) :height 36)
           ;; Only the top overlay has the field. Beneath it, draw the typed text.
           (unless top-p
@@ -413,7 +459,7 @@ asked for."
                              :y      (+ y bar 10)
                              :width  (- width 40)
                              :height 36))))
-        (let* ((top    (+ y bar (if (and field (not (eq kind ':prompt))) 56 0)))
+        (let* ((top    (+ y bar (if (and field (not (member kind '(:prompt :editor)))) 56 0)))
                (inside (- (+ y height) top 1)))
           (ecase kind
             (:commands
@@ -428,7 +474,7 @@ asked for."
                                   :y      (+ top 4)
                                   :width  (- width 2)
                                   :height (- inside 8)))
-            (:prompt
+            ((:prompt :editor)
              (sheet-paint-prompt workbench stage overlay
                                  :x x :y (+ y bar) :width width :height (- height bar)))
             (:panel
@@ -475,6 +521,11 @@ asked for."
   (let* ((overlay (workbench-overlay workbench))
          (kind    (overlay-kind overlay))
          (key     (key-event-key event)))
+    (when (and (eq kind ':editor)
+               (not (eq key ':escape))
+               (not (and (member key '(:enter :keypad-enter))
+                         (key-event-control-p event))))
+      (return-from overlay-key nil))
     (case key
       (:escape
        (overlay-dismiss workbench)
@@ -494,8 +545,8 @@ asked for."
             (setf (overlay-selection overlay)
                   (max 0 (min (1- (length (overlay-tabs overlay))) (+ (overlay-selection overlay) step)))
                   (overlay-scroll overlay)    0))
-           (:prompt
-            nil)))
+          ((:prompt :editor)
+           nil)))
        (workbench-redraw workbench)
        t)
       ((:page-down :page-up)
@@ -513,10 +564,10 @@ asked for."
                              (nth (overlay-selection overlay) (overlay-shown-choices overlay)))))
             (when choice
               (overlay-choose workbench choice))))
-         (:prompt
-          (overlay-accept workbench))
-         ((:settings :panel :board)
-          nil))
+        ((:prompt :editor)
+         (overlay-accept workbench))
+        ((:settings :panel :board)
+         nil))
        t)
       (otherwise
        nil))))

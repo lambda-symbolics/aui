@@ -146,11 +146,33 @@
 
 ;;;; -- Settings --
 
+(-> catalog--json-setting-p (list) boolean)
+(defun catalog--json-setting-p (row)
+  "Return T if ROW is a setting whose text contains JSON."
+  (equal (portable-get row "name") "openrouter-provider-routing"))
+
+(-> catalog--json-initial-text (string) string)
+(defun catalog--json-initial-text (text)
+  "Pretty-print JSON in TEXT. Return the original text if it is empty or invalid."
+  (handler-case (argo:json-encode-pretty (argo:json-decode text))
+    (argo:json-error ()
+      text)))
+
+(-> catalog--json-problem (string) (or null string))
+(defun catalog--json-problem (text)
+  "Return a JSON syntax error for TEXT, or NIL for valid JSON or empty text."
+  (unless (every (lambda (character) (find character '(#\Space #\Tab #\Return #\Newline))) text)
+    (handler-case (progn (argo:json-decode text) nil)
+      (argo:json-error (condition)
+        (format nil "invalid JSON: ~A" condition)))))
+
 (-> catalog--setting-value-text (list) string)
 (defun catalog--setting-value-text (row)
   "Return the value of the setting ROW as text for a chip."
   (let ((value (portable-get row "value" ':null)))
     (cond
+      ((catalog--json-setting-p row)
+       "Edit")
       ((equal (portable-get row "type") "boolean")
        (if (portable-true-p value) "on" "off"))
       ((eq value ':null)
@@ -172,6 +194,18 @@
       ((equal type "boolean")
        (workbench-set-setting workbench name
                               (if (portable-true-p (portable-get row "value")) ':false t)))
+      ((catalog--json-setting-p row)
+       (workbench-edit workbench label
+                       (lambda (answer)
+                         (workbench-set-setting workbench name
+                                                (if (every (lambda (character)
+                                                             (find character '(#\Space #\Tab #\Return #\Newline)))
+                                                           answer)
+                                                    ""
+                                                    answer)))
+                       :note      (portable-string (portable-get row "documentation"))
+                       :initial   (catalog--json-initial-text (or (portable-get row "value") ""))
+                       :validator #'catalog--json-problem))
       ((equal type "choice")
        (let ((current (catalog--setting-value-text row)))
          (workbench-pick workbench
