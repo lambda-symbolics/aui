@@ -82,26 +82,40 @@
 (defparameter *notice-document-color* nil
   "The default ink of the document being converted to display blocks.")
 
+(-> notice-document--command-spans (string t) list)
+(defun notice-document--command-spans (text link)
+  "Return Lisp syntax spans for command TEXT at notice size, retaining LINK on every span."
+  (loop for span in (code-spans text "lisp")
+        for syntax = (span-style span)
+        collect (make-span (span-text span)
+                           (text-style ':label
+                                       :face  (and syntax (text-style-face syntax))
+                                       :color (and syntax (text-style-color syntax)))
+                           :link link)))
+
 (-> notice-document--inline (t &key (:style text-style)) list)
 (defun notice-document--inline (text &key (style (text-style ':label :color *notice-document-color*)))
   "Return spans for structured inline TEXT, including its semantic actions."
   (loop for part in (autolith::document-inline-parts text)
-        collect (if (stringp part)
-                    (make-span part style)
-                    (let* ((action (getf part :action))
-                           (key    (case (first action)
-                                     (:copy
-                                      ':copy-text)
-                                     (:insert
-                                      ':insert-text)
-                                     (:open-url
-                                      ':url)))
-                           (link   (when key (notice-document--link (list key (second action))))))
-                      (make-span (getf part :text "")
-                                 (or (when link (text-style ':label :color *blue*))
-                                     (notice-document--style (getf part :kind) *notice-document-color*)
-                                     style)
-                                 :link link)))))
+        append (if (stringp part)
+                   (list (make-span part style))
+                   (let* ((action (getf part :action))
+                          (key    (case (first action)
+                                    (:copy
+                                     ':copy-text)
+                                    (:insert
+                                     ':insert-text)
+                                    (:open-url
+                                     ':url)))
+                          (link   (when key (notice-document--link (list key (second action)))))
+                          (value  (getf part :text "")))
+                     (if (and (eq (getf part :kind) ':command) (plusp (length value)) (char= (char value 0) #\())
+                         (notice-document--command-spans value link)
+                         (list (make-span value
+                                          (or (when link (text-style ':label :color *blue*))
+                                              (notice-document--style (getf part :kind) *notice-document-color*)
+                                              style)
+                                          :link link)))))))
 
 (-> notice-document--text-block (t &key (:heading-p boolean) (:marker (or null string))) text-block)
 (defun notice-document--text-block (text &key heading-p marker)
