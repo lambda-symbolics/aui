@@ -185,6 +185,16 @@
     :initform      nil
     :accessor      workbench-editor
     :documentation "The native text editor of the composer.")
+   (drafts
+    :initform      (make-hash-table :test #'equal)
+    :reader        workbench--drafts
+    :type          hash-table
+    :documentation "The unfinished text, attachments and caret position of each channel in this window.")
+   (draft-channel
+    :initform      nil
+    :accessor      workbench--draft-channel
+    :type          (or null string)
+    :documentation "The channel of the composer draft, or NIL for the channel picker.")
    (attachments
     :initform      nil
     :accessor      workbench-attachments
@@ -456,6 +466,7 @@ goal comes from the newest goal record seen in the history and in live events."
     (workbench &key (:channel (or null string)) (:directory (or null string)) (:new-p boolean) (:resume (or null session))) null)
 (defun workbench-open (workbench &rest selection &key channel directory new-p resume)
   "Open CHANNEL, or select the latest channel in DIRECTORY. With NEW-P create a channel if CHANNEL does not exist."
+  (composer-switch-draft workbench channel)
   (let ((old (workbench-session workbench)))
     (when old
       (session-close old)))
@@ -556,6 +567,7 @@ regardless of which channel is shown when the function returns."
 (-> workbench-leave (workbench) null)
 (defun workbench-leave (workbench)
   "Leave the channel shown without attaching to another channel."
+  (composer-switch-draft workbench nil)
   (let ((old (workbench-session workbench)))
     (when old
       (session-close old)))
@@ -1144,6 +1156,9 @@ composer until the agent takes it up."
        (setf (workbench-attachment workbench) ':opening
              (workbench-progress workbench)   detail))
       (:attached
+       (unless (workbench--draft-channel workbench)
+         (remhash nil (workbench--drafts workbench)))
+       (setf (workbench--draft-channel workbench) (ui-event-channel event))
        (setf (workbench-attachment workbench) ':attached
              (workbench-progress workbench) nil)
        (setf (world-current-channel (workbench-world workbench)) (ui-event-channel event))

@@ -36,6 +36,30 @@
       (workbench-redraw workbench)))
   text)
 
+(-> composer-switch-draft (workbench (or null string)) null)
+(defun composer-switch-draft (workbench channel)
+  "Save the composer draft and restore the text, attachments and caret for CHANNEL. NIL denotes the channel picker."
+  (unless (equal channel (workbench--draft-channel workbench))
+    (let* ((drafts (workbench--drafts workbench))
+           (editor (workbench-editor workbench))
+           (text   (composer-text workbench))
+           (images (workbench-attachments workbench))
+           (old    (workbench--draft-channel workbench)))
+      (if (or (plusp (length text)) images)
+          (setf (gethash old drafts)
+                (list text (copy-list images) (if editor (lightfast:text-insert-position editor) 0)))
+          (remhash old drafts))
+      (destructuring-bind (&optional (saved-text "") saved-images (caret 0)) (gethash channel drafts)
+        (setf (workbench--draft-channel workbench) channel
+              (composer-text workbench) saved-text
+              (workbench-attachments workbench) (copy-list saved-images)
+              (workbench-history-index workbench) nil
+              (workbench-completion-index workbench) 0
+              (workbench-completion-dismissed workbench) nil)
+        (when editor
+          (setf (lightfast:text-insert-position editor) caret)))))
+  nil)
+
 (-> composer-caret-to-end (workbench) null)
 (defun composer-caret-to-end (workbench)
   "Put the caret of the composer after the last character."
