@@ -406,7 +406,7 @@ It is read and written under the lock.")
 (-> session-open
     (world ui-queue &key (:generation integer) (:channel (or null string)) (:directory (or null string))
                          (:new-p boolean) (:resume (or null session)))
-    session)
+    (values session &rest t))
 (defun session-open (world queue &key (generation 0) channel directory new-p resume)
   "Start opening CHANNEL and return the session immediately. With RESUME, try the old cut.
 

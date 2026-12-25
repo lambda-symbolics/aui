@@ -322,7 +322,7 @@ The result of the call contains the same identifier.")
 It is incremented on each change to the sequence or to an entry."))
   (:documentation "The ordered history of one channel."))
 
-(-> make-transcript () transcript)
+(-> make-transcript () (values transcript &rest t))
 (defun make-transcript ()
   "Return an empty transcript."
   (make-instance 'transcript))
@@ -332,7 +332,7 @@ It is incremented on each change to the sequence or to an entry."))
   "Return the number of entries in TRANSCRIPT."
   (length (transcript-entries transcript)))
 
-(-> transcript-entry (transcript integer) entry)
+(-> transcript-entry (transcript integer) (values entry &rest t))
 (defun transcript-entry (transcript position)
   "Return the entry at POSITION in TRANSCRIPT. Position 0 is the oldest entry."
   (aref (transcript-entries transcript) position))
@@ -354,7 +354,7 @@ It is incremented on each change to the sequence or to an entry."))
     (when (plusp (length entries))
       (aref entries (1- (length entries))))))
 
-(-> transcript--register (transcript entry) entry)
+(-> transcript--register (transcript entry) (values entry &rest t))
 (defun transcript--register (transcript entry)
   "Give ENTRY an identifier if it has none, and add ENTRY to the tables of TRANSCRIPT.
 Return ENTRY."
@@ -366,7 +366,7 @@ Return ENTRY."
     (setf (gethash (tool-entry-call-identifier entry) (transcript--tools transcript)) entry))
   entry)
 
-(-> transcript-append (transcript entry) entry)
+(-> transcript-append (transcript entry) (values entry &rest t))
 (defun transcript-append (transcript entry)
   "Add ENTRY as the newest entry of TRANSCRIPT and return ENTRY."
   (transcript--register transcript entry)
@@ -388,7 +388,7 @@ Return the number of added entries."
     (incf (transcript-revision transcript))
     (length entries)))
 
-(-> transcript-touch (transcript entry) entry)
+(-> transcript-touch (transcript entry) (values entry &rest t))
 (defun transcript-touch (transcript entry)
   "Mark ENTRY as changed and return ENTRY.
 The revisions of ENTRY and TRANSCRIPT are incremented."
@@ -396,7 +396,7 @@ The revisions of ENTRY and TRANSCRIPT are incremented."
   (incf (transcript-revision transcript))
   entry)
 
-(-> transcript-clear (transcript) transcript)
+(-> transcript-clear (transcript) (values transcript &rest t))
 (defun transcript-clear (transcript)
   "Remove all entries from TRANSCRIPT and return TRANSCRIPT."
   (setf (fill-pointer (transcript-entries transcript)) 0)

@@ -314,7 +314,8 @@ Later regions are on top; an actionable default-cursor region uses a hand cursor
   nil)
 
 (-> make-stage
-    (t &key (:painter function) (:key-handler (or null function)) (:drop-handler (or null function))) stage)
+    (t &key (:painter function) (:key-handler (or null function)) (:drop-handler (or null function)))
+    (values stage &rest t))
 (defun make-stage (window &key painter key-handler drop-handler)
   "Fill WINDOW with a stage drawn by PAINTER and return the stage. Keys are passed to KEY-HANDLER, and drops are passed to DROP-HANDLER."
   (let* ((stage  (make-instance 'stage :window window :painter painter :key-handler key-handler

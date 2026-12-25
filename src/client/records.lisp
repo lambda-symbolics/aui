@@ -73,7 +73,7 @@ The output that follows is labelled with this command.")
     :documentation "The identifier of the channel of the records, or NIL before it is known."))
   (:documentation "The state used to convert the records and events of one channel into a transcript."))
 
-(-> make-projector (transcript &key (:image-root (or null pathname))) projector)
+(-> make-projector (transcript &key (:image-root (or null pathname))) (values projector &rest t))
 (defun make-projector (transcript &key image-root)
   "Return a projector that writes to TRANSCRIPT. Image artifacts are looked up below IMAGE-ROOT."
   (make-instance 'projector :transcript transcript :image-root image-root))

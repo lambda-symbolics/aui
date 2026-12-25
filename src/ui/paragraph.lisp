@@ -154,7 +154,8 @@ TEXT is returned unchanged when it contains no controls."
     :documentation "The width of the widest laid-out line."))
   (:documentation "Styled text broken into lines."))
 
-(-> make-paragraph (list &key (:style text-style) (:align keyword) (:wrap keyword) (:hanging integer)) paragraph)
+(-> make-paragraph (list &key (:style text-style) (:align keyword) (:wrap keyword) (:hanging integer))
+    (values paragraph &rest t))
 (defun make-paragraph (spans &key (style (text-style ':body)) (align ':left) (wrap ':words) (hanging 0))
   "Return a paragraph of SPANS. Spans without a style are set in STYLE."
   (make-instance 'paragraph :spans spans :style style :align align :wrap wrap :hanging hanging))

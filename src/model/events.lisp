@@ -108,12 +108,12 @@ it is a report string or NIL.")
 It is called after each push, outside the lock."))
   (:documentation "A first-in, first-out queue of events for the interface thread."))
 
-(-> make-ui-queue (&key (:wakeup function)) ui-queue)
+(-> make-ui-queue (&key (:wakeup function)) (values ui-queue &rest t))
 (defun make-ui-queue (&key (wakeup (constantly nil)))
   "Return an empty queue. The WAKEUP function is called after each push."
   (make-instance 'ui-queue :wakeup wakeup))
 
-(-> ui-queue-push (ui-queue ui-event) ui-event)
+(-> ui-queue-push (ui-queue ui-event) (values ui-event &rest t))
 (defun ui-queue-push (queue event)
   "Add EVENT to QUEUE, call the wakeup function and return EVENT.
 This function can be called from any thread."

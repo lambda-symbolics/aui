@@ -89,7 +89,7 @@
     :documentation "A function that fetches the page of history before the first entry, or NIL."))
   (:documentation "A scrolling, selectable view of one transcript."))
 
-(-> make-document (transcript &key (:load-earlier (or null function))) document)
+(-> make-document (transcript &key (:load-earlier (or null function))) (values document &rest t))
 (defun make-document (transcript &key load-earlier)
   "Return a document view of TRANSCRIPT."
   (make-instance 'document :transcript transcript :load-earlier load-earlier))

@@ -303,7 +303,7 @@ program cannot be started."
           (when (clingon:getopt* command ':immutable)
             (list :immutable-p t))))
 
-(-> launch--window (clingon:command) launch)
+(-> launch--window (clingon:command) (values launch &rest t))
 (defun launch--window (command)
   "Return the window launch described by COMMAND."
   (let* ((open-p          (string= (clingon:command-name command) "open"))

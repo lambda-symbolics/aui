@@ -120,7 +120,7 @@
 
 (-> make-text-block (list &key (:style text-style) (:indent integer) (:marker t) (:align keyword)
                                (:margin-top integer) (:margin-bottom integer))
-    text-block)
+    (values text-block &rest t))
 (defun make-text-block (spans &key (style (text-style ':body)) (indent 0) marker (align ':left)
                                    (margin-top 0) (margin-bottom 0))
   "Return a text block of SPANS in STYLE."
@@ -186,7 +186,7 @@
 
 (-> make-code-block (string &key (:label (or null string)) (:spans (or null list)) (:margin-top integer)
                                  (:margin-bottom integer))
-    code-block)
+    (values code-block &rest t))
 (defun make-code-block (text &key label spans (margin-top 0) (margin-bottom 0))
   "Return a code block of TEXT under LABEL. If styled SPANS are given, they are used instead of TEXT."
   (make-instance 'code-block

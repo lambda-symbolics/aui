@@ -34,7 +34,7 @@
                                    (clinedi:lisp-source-layout source width))
                   collect (if align-values-p (lisp-layout:format-source layout) layout)))))
 
-(-> make-lisp-source-block (list &key (:align-values-p boolean)) lisp-source-block)
+(-> make-lisp-source-block (list &key (:align-values-p boolean)) (values lisp-source-block &rest t))
 (defun make-lisp-source-block (sources &key align-values-p)
   "Return a highlighted block of original SOURCES that is reformatted at layout time."
   (make-instance 'lisp-source-block
