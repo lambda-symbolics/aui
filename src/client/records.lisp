@@ -444,15 +444,16 @@ Return T if the names were added."
 (-> record--yield-notice (t t t &key (:time (or null integer)) (:identifier (or null string))) (or null notice-entry))
 (defun record--yield-notice (author agents jobs &key time identifier)
   "Return a notice for AUTHOR or NIL if neither AGENTS nor JOBS is a positive count."
-  (let ((body (cond
-                ((typep agents '(integer 1))
-                 (if (typep jobs '(integer 1))
-                     (format nil "yielded (waiting for ~D agent~:P and ~D job~:P)" agents jobs)
-                     (format nil "yielded (waiting for ~D agent~:P)" agents)))
-                ((typep jobs '(integer 1))
-                 (format nil "yielded (~D job~:P will wake AL soon)" jobs)))))
-    (when body
-      (make-instance 'notice-entry :identifier identifier :time time :text (or (portable-string author) "AL") :body body))))
+  (let ((waiting (cond
+                   ((typep agents '(integer 1))
+                    (if (typep jobs '(integer 1))
+                        (format nil "~D agent~:P and ~D job~:P" agents jobs)
+                        (format nil "~D agent~:P" agents)))
+                   ((typep jobs '(integer 1))
+                    (format nil "~D job~:P" jobs)))))
+    (when waiting
+      (make-instance 'notice-entry :identifier identifier :time time
+                     :text (format nil "~A is waiting for ~A" (or (portable-string author) "the agent") waiting)))))
 
 (-> record->entry (projector list) (or null entry))
 (defun record->entry (projector record)

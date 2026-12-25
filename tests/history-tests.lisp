@@ -39,10 +39,11 @@
          (reply   (autolith-protocol:world-frame-decode
                     (autolith-protocol:world-frame-encode (list :reply :result records))))
          (notices (native-transcript-entries (getf (rest reply) :result))))
-    (fiveam:is (equal '("review" "build" "AL") (mapcar #'notice-entry-text notices)))
-    (fiveam:is (search "1 agent" (notice-entry-body (first notices))))
-    (fiveam:is (search "2 agents and 1 job" (notice-entry-body (second notices))))
-    (fiveam:is (search "3 jobs" (notice-entry-body (third notices))))))
+    (fiveam:is (loop for notice in notices for author in '("review" "build" "the agent")
+                    always (search author (notice-entry-text notice))))
+    (fiveam:is (search "1 agent" (notice-entry-text (first notices))))
+    (fiveam:is (search "2 agents and 1 job" (notice-entry-text (second notices))))
+    (fiveam:is (search "3 jobs" (notice-entry-text (third notices))))))
 
 (fiveam:test paging-in-a-call-joins-its-nested-arguments-to-the-result
   (let* ((result '(:id "r" :order (3 0) :kind :tool-result
