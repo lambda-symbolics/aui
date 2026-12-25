@@ -14,6 +14,8 @@ if [[ -n "$autolith_source" ]]; then
   export AUI_AUTOLITH_ROOT=$autolith_source
 fi
 
-exec "$sbcl" --noinform --dynamic-space-size "${AUI_HEAP:-4GB}" --non-interactive \
+# Load the project dependencies without scanning unrelated local checkouts.
+export CL_SOURCE_REGISTRY="${CL_SOURCE_REGISTRY:-(:source-registry :ignore-inherited-configuration)}"
+exec "$sbcl" --noinform --dynamic-space-size "${AUI_HEAP:-4GB}" --no-sysinit --no-userinit --non-interactive \
   --eval '(handler-bind ((warning (function muffle-warning))) (load "'"$root"'/script/setup.lisp"))' \
   "$@"

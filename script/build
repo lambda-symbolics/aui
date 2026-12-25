@@ -10,8 +10,6 @@ aui_require_lightfast
 mkdir -p "$root/build"
 # shellcheck source=autolith.sh
 source "$root/script/autolith.sh"
-# Record the Autolith used by this attempt so bin/aui can avoid repeating a failed build.
-printf '%s\n' "$autolith_identity" > "$root/build/failed"
 aui_build_bridge
 # Save beside the current image, then replace it only after a successful build.
 rm -f "$root/build/aui.new"
@@ -41,5 +39,4 @@ mv -f "$root/build/aui.new" "$root/build/aui"
 # Record the Autolith in the image. If another Autolith is installed, the image
 # is built again by bin/aui.
 printf '%s\n' "$autolith_identity" > "$root/build/autolith"
-rm -f "$root/build/failed"
 echo "Built $root/build/aui"

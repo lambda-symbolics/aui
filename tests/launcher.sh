@@ -17,6 +17,10 @@ IMAGE
 cat > "$tmp/script/build" <<'BUILD'
 #!/usr/bin/env bash
 source "$(dirname "$0")/autolith.sh"
+if [[ ${FAIL_BUILD:-} == 1 ]]; then
+  printf '%s\n' "$autolith_identity" > "$(dirname "$0")/../build/failed"
+  exit 1
+fi
 printf '%s\n' "$autolith_identity" > "$(dirname "$0")/../build/autolith"
 BUILD
 chmod +x "$tmp/build/aui" "$tmp/script/build"
@@ -29,8 +33,12 @@ git -C "$tmp/new" -c user.name=test -c user.email=test@example.org commit -qm in
 expected+=" $(git -C "$tmp/new" rev-parse HEAD)"
 actual=$(AUI_AUTOLITH_ROOT="$tmp/new" AUI_LIGHTFAST_ROOT="$tmp/lightfast" "$tmp/bin/aui")
 [[ $actual == "$expected" ]]
-printf '#!/bin/sh\nexit 1\n' > "$tmp/script/build"
-if AUI_AUTOLITH_ROOT="$tmp/old" AUI_LIGHTFAST_ROOT="$tmp/lightfast" "$tmp/bin/aui"; then
+# Retry the same installation after a failure, even with a legacy failure stamp.
+touch -t 200001010000 "$tmp/build/aui"
+export AUI_AUTOLITH_ROOT="$tmp/old" AUI_LIGHTFAST_ROOT="$tmp/lightfast"
+if FAIL_BUILD=1 "$tmp/bin/aui"; then
   echo 'Started an image for another installation after a failed build' >&2
   exit 1
 fi
+actual=$("$tmp/bin/aui")
+[[ $actual == "$(cd -P "$tmp/old" && pwd) 0.1" ]]
