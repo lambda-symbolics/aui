@@ -154,8 +154,8 @@ Channels in open and closed groups are searched."
      (paint-mark ':ring x y :size 12)))
   nil)
 
-(-> sidebar--paint-unread-badge (integer &key (:right integer) (:y integer) (:height integer)) integer)
-(defun sidebar--paint-unread-badge (count &key (right 0) (y 0) (height 18))
+(-> sidebar--paint-count-badge (integer &key (:right integer) (:y integer) (:height integer)) integer)
+(defun sidebar--paint-count-badge (count &key (right 0) (y 0) (height 18))
   "Draw COUNT in a two-digit-wide badge and return its width. Use infinity above 99."
   (paint-badge (if (> count 99) "∞" (princ-to-string count))
                :right  right
@@ -185,7 +185,7 @@ Channels in open and closed groups are searched."
                (when (plusp mentions)
                  (decf right (+ 6 (paint-badge (format nil "@~D" mentions) :right right :y (+ y 3) :height 21))))
                (when (plusp unread)
-                 (decf right (+ 6 (sidebar--paint-unread-badge unread :right right :y (+ y 3) :height 21))))
+                 (decf right (+ 6 (sidebar--paint-count-badge unread :right right :y (+ y 3) :height 21))))
                (multiple-value-bind (name title) (sidebar--channel-label entry)
                  (let ((text-x (+ x indent 20))
                        (bold   (text-style ':small :face ':serif-bold))
@@ -239,10 +239,10 @@ Channels in open and closed groups are searched."
                                        (+ y (floor (- height (text-style-line-height bold)) 2) (text-baseline bold))
                                        :style bold)))
                (when (and (not (getf entry :open-p)) (getf entry :hidden))
-                 (decf right (+ 6 (paint-badge (format nil "~D" (getf entry :hidden))
-                                               :right  right
-                                               :y      y
-                                               :height height))))
+                 (decf right (+ 6 (sidebar--paint-count-badge (getf entry :hidden)
+                                                           :right  right
+                                                           :y      y
+                                                           :height height))))
                (when (> (- right end) 60)
                  (paint-text-in (text-fit-tail (or (getf entry :path) "") meta (- right end 12)) meta
                                 :x      (+ end 12)
@@ -280,7 +280,7 @@ Channels in open and closed groups are searched."
                             :width  (- width 80)
                             :height height)
              (when (plusp unread)
-               (sidebar--paint-unread-badge unread :right (- (+ x width) 10) :y y :height height))))
+               (sidebar--paint-count-badge unread :right (- (+ x width) 10) :y y :height height))))
       (if (or current-p hot-p)
           (with-inversion (x y width height)
             (content))
