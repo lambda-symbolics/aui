@@ -111,8 +111,7 @@ continuation from the beginning."
                :state                (if online-p (or (getf status :state) ':absent) ':unknown)
                :waiting-for-jobs-p   (and online-p (getf status :waiting-for-input-p) (getf status :waiting-for-jobs-p))
                :waiting-for-agents-p (and online-p (getf status :waiting-for-input-p) (getf status :waiting-for-agents-p))
-               :attached-p           (and online-p (getf status :terminal-attached-p))
-               :pending              (getf status :pending 0)))))))
+               :attached-p           (and online-p (getf status :terminal-attached-p))))))))
 
 (-> catalogue--rows (catalogue-view catalogue-snapshot boolean) (values list list))
 (defun catalogue--rows (view snapshot online-p)
