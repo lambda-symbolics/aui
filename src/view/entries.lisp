@@ -92,6 +92,19 @@
 
 If it is NIL, messages and notices do not lead to the channel they came from.")
 
+(-> entries--image-attachment-blocks (user-entry) list)
+(defun entries--image-attachment-blocks (entry)
+  "Return a visible tile for each image descriptor in ENTRY without resolving artifact names as local paths."
+  (loop for image in (user-entry-image-attachments entry)
+        for index from 1
+        collect (make-instance 'box-block
+                               :padding-x 10 :padding-y 6 :margin-bottom 8
+                               :children (list (make-text-block
+                                                (spans (format nil "Image ~D · ~A · ~D × ~D"
+                                                               index (getf image :mime)
+                                                               (getf image :width) (getf image :height)))
+                                                :style (text-style ':label :color *blue*))))))
+
 (-> entries--message-body (user-entry) list)
 (defun entries--message-body (entry)
   "Return the blocks of the message ENTRY. The images come first, then the text.
@@ -102,6 +115,7 @@ The text is Markdown, and the line breaks in it are kept."
      (mapcar (lambda (pathname)
                (make-instance 'image-block :pathname pathname :margin-bottom 8))
              (user-entry-images entry))
+     (entries--image-attachment-blocks entry)
      (when (plusp (length text))
        (let ((blocks (prose-blocks text :breaks-p t :mentions (entry-mentions entry))))
          (when blocks
@@ -127,6 +141,11 @@ The text is Markdown, and the line breaks in it are kept."
                                                                                (format nil " (~A)" (channel-display-name origin)))
                                                                            (text-style ':meta :color *blue*)
                                                                            :link (when opener (lambda () (funcall opener channel))))))
+                                                        (let ((count (+ (length (user-entry-images entry))
+                                                                        (length (user-entry-image-attachments entry)))))
+                                                          (when (plusp count)
+                                                            (list (make-span (format nil "  [~D image~:P]" count)
+                                                                             (text-style ':label :color *blue*)))))
                                                         (list (make-span (format nil "  ~A" (entries--one-line (user-entry-text entry))) nil)))
                                     :style      (text-style ':label)
                                     :action     toggle :margin-top 12 :margin-bottom 6)))

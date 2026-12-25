@@ -61,6 +61,13 @@ If it is NIL, an identifier is assigned on insertion.")
     :reader        user-entry-images
     :type          list
     :documentation "The namestrings of the images sent with the message.")
+   (image-attachments
+    :initarg       :image-attachments
+    :initform      nil
+    :reader        user-entry-image-attachments
+    :type          list
+    :documentation "The ordered image descriptors with identity, artifact basename, MIME type and dimensions.
+These descriptors do not imply that image bytes are available locally.")
    (sender
     :initarg       :sender
     :initform      nil
