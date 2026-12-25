@@ -82,6 +82,9 @@
 (defparameter *notice-document-color* nil
   "The default ink of the document being converted to display blocks.")
 
+(defparameter *notice-document-indent* 0
+  "The left offset of text blocks in the document being converted.")
+
 (-> notice-document--command-spans (string t) list)
 (defun notice-document--command-spans (text link)
   "Return Lisp syntax spans for command TEXT at notice size, retaining LINK on every span."
@@ -122,7 +125,7 @@
   "Return a wrapped block of inline TEXT, optionally with a heading face or MARKER."
   (let ((style (text-style (if heading-p ':heading-2 ':label) :color *notice-document-color*)))
     (make-text-block (notice-document--inline text :style style)
-                     :style style :marker marker :indent (if marker 18 0)
+                     :style style :marker marker :indent (+ *notice-document-indent* (if marker 18 0))
                      :margin-top (if heading-p 12 4) :margin-bottom 4)))
 
 (-> notice-document--table (list list) table-block)
@@ -189,12 +192,14 @@
 (-> notice-document-blocks (notice-entry) list)
 (defun notice-document-blocks (entry)
   "Return the structured blocks of the document in ENTRY."
-  (let ((*notice-document-color* (case (notice-entry-tone entry)
-                                   (:failure
-                                    *red*)
-                                   (:warning
-                                    *amber*)
-                                   (:success
-                                    *green*))))
-    (loop for block in (getf (notice-entry-document entry) :blocks)
+  (let* ((document                 (notice-entry-document entry))
+         (*notice-document-color*  (case (notice-entry-tone entry)
+                                     (:failure
+                                      *red*)
+                                     (:warning
+                                      *amber*)
+                                     (:success
+                                      *green*)))
+         (*notice-document-indent* (if (eq (getf document :subject) ':related-facts) 6 0)))
+    (loop for block in (getf document :blocks)
           append (notice-document--block block))))

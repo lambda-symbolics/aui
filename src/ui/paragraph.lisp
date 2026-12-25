@@ -220,18 +220,27 @@ With :ANYWHERE wrapping, each character is a word."
                (setf start end)))
     (nreverse pieces)))
 
+(-> paragraph--linked-width (paragraph list) integer)
+(defun paragraph--linked-width (paragraph tokens)
+  "Return the width of the leading linked run in TOKENS, stopping before a hard break."
+  (let ((link (span-link (third (first tokens)))))
+    (loop for (kind text span) in tokens
+          while (and link (not (eq kind ':break)) (equal link (span-link span)))
+          sum (text-width text (paragraph--span-style paragraph span)))))
+
 (-> paragraph-layout (paragraph integer) integer)
 (defun paragraph-layout (paragraph width)
   "Lay out PARAGRAPH within WIDTH and return its height. Reuse the layout when WIDTH is unchanged."
   (unless (= width (paragraph-width paragraph))
-    (let* ((base        (paragraph-style paragraph))
-           (hanging     (paragraph-hanging paragraph))
-           (lines       nil)
-           (fragments   nil)
-           (x           0)
-           (line-start  0)
-           (position    0)
-           (continued-p nil))
+    (let* ((base          (paragraph-style paragraph))
+           (hanging       (paragraph-hanging paragraph))
+           (lines         nil)
+           (fragments     nil)
+           (x             0)
+           (line-start    0)
+           (position      0)
+           (continued-p   nil)
+           (previous-link nil))
       (labels ((available ()
                  (max 1 (- width (if continued-p hanging 0))))
 
@@ -288,35 +297,44 @@ With :ANYWHERE wrapping, each character is a word."
                          x           0
                          line-start  position
                          continued-p (not hard-p)))))
-        (dolist (token (paragraph--tokens paragraph))
-          (destructuring-bind (kind text span start) token
-            (let ((style (paragraph--span-style paragraph span)))
-              (ecase kind
-                (:break
-                 (setf position (1+ start))
-                 (finish t)
-                 (setf line-start position))
-                (:space
-                 ;; A space that would start a wrapped line is dropped.
-                 (if (and (zerop x) continued-p)
-                     (setf position   (+ start (length text))
-                           line-start position)
-                     (add text span start)))
-                (:word
-                 (let ((measured (text-width text style)))
-                   (cond
-                     ((<= (+ x measured) (available))
-                      (add text span start))
-                     ((<= measured (available))
-                      (finish nil)
-                      (add text span start))
-                     (t
-                      (let ((offset start))
-                        (dolist (piece (paragraph--split-word text style (available)))
-                          (when (and (plusp x) (> (+ x (text-width piece style)) (available)))
-                            (finish nil))
-                          (add piece span offset)
-                          (incf offset (length piece))))))))))))
+        (loop for remaining on (paragraph--tokens paragraph)
+              for token = (first remaining)
+              do (destructuring-bind (kind text span start) token
+                   (let* ((style        (paragraph--span-style paragraph span))
+                          (link         (span-link span))
+                          (linked-width (if (and link (not (equal link previous-link)))
+                                            (paragraph--linked-width paragraph remaining)
+                                            0)))
+                     (when (and (plusp x) (<= linked-width (available))
+                                (> (+ x linked-width) (available)))
+                       (finish nil))
+                     (setf previous-link (unless (eq kind ':break) link))
+                     (ecase kind
+                      (:break
+                       (setf position (1+ start))
+                       (finish t)
+                       (setf line-start position))
+                      (:space
+                       ;; A space that would start a wrapped line is dropped.
+                       (if (and (zerop x) continued-p)
+                           (setf position   (+ start (length text))
+                                 line-start position)
+                           (add text span start)))
+                      (:word
+                       (let ((measured (text-width text style)))
+                         (cond
+                           ((<= (+ x measured) (available))
+                            (add text span start))
+                           ((<= measured (available))
+                            (finish nil)
+                            (add text span start))
+                           (t
+                            (let ((offset start))
+                              (dolist (piece (paragraph--split-word text style (available)))
+                                (when (and (plusp x) (> (+ x (text-width piece style)) (available)))
+                                  (finish nil))
+                                (add piece span offset)
+                                (incf offset (length piece))))))))))))
         (when (or fragments (null lines))
           (finish t)))
       (let ((y      0)
