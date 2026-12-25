@@ -245,10 +245,11 @@ as an earlier page of history, the scroll is adjusted so that the same entries a
 (defun document--bring-near (document)
   "Lay out the items that are in the view or near it and are not current. Release the blocks of items far from the view.
 
-Returns T if any item was laid out. If an item above the view changes height, the
-scroll is adjusted by the same amount."
+Returns T if any item was laid out. Height changes before the first visible item
+are added to the scroll to preserve the position within that item."
   (let* ((items  (document--items document))
          (height (fourth (document--viewport document)))
+         (anchor (or (document--item-at document (document-scroll document)) 0))
          (first  (or (document--item-at document (max 0 (- (document-scroll document) height))) 0))
          (last   first)
          (shift  0)
@@ -264,9 +265,9 @@ scroll is adjusted by the same amount."
                  (setf laid-p t)
                  (let ((grown (- (item-height item) before)))
                    (incf shift grown)
-                   (when (< top (document-scroll document))
+                   (when (< index anchor)
                      (incf (document-scroll document) grown))))))
-    (unless (zerop shift)
+    (when laid-p
       (document--place-items document))
     (loop for item across items
           for index from 0
@@ -279,6 +280,21 @@ scroll is adjusted by the same amount."
 (defun document--maximum-scroll (document)
   "Return the maximum scroll of DOCUMENT. It is the content height minus the viewport height, plus some space below the last entry."
   (max 0 (- (+ (document-content-height document) 32) (fourth (document--viewport document)))))
+
+(-> document--layout (document integer) null)
+(defun document--layout (document width)
+  "Lay out the entries near the viewport to WIDTH and settle the scroll position."
+  (document-sync document width)
+  (flet ((settle ()
+           (setf (document-scroll document)
+                 (if (document-following-p document)
+                     (document--maximum-scroll document)
+                     (max 0 (min (document-scroll document) (document--maximum-scroll document)))))))
+    (settle)
+    ;; Each layout can move another entry into view.
+    (loop while (document--bring-near document)
+          do (settle)))
+  nil)
 
 (-> document-scroll-by (document integer) null)
 (defun document-scroll-by (document amount)
@@ -477,17 +493,7 @@ scroll is adjusted by the same amount."
   (let* ((column (max 120 (min *document-measure* (- width (* 2 *document-margin*)))))
          (left   (+ x (floor (- width column) 2))))
     (setf (document--viewport document) (list x y width height))
-    (document-sync document column)
-    (flet ((settle ()
-             (setf (document-scroll document)
-                   (if (document-following-p document)
-                       (document--maximum-scroll document)
-                       (max 0 (min (document-scroll document) (document--maximum-scroll document)))))))
-      (settle)
-      ;; A layout can move the view. Then other entries are near the view and need a layout.
-      (loop repeat 8
-            while (document--bring-near document)
-            do (settle)))
+    (document--layout document column)
     (stage-region stage ':document
                   :x      x
                   :y      y
