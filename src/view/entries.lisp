@@ -718,7 +718,7 @@ The arguments and the result are shown in the opened row. A plan update is drawn
                                             (entries--shell-stream-blocks (notice-entry-shell-details entry)))))))))
 
 (defmethod entry-blocks ((entry notice-entry) toggle)
-  "Draw the statement and any supporting text. Open longer detail on a click."
+  "Draw the statement and supporting text. Open retained output on a click."
   (when (entries--long-output-p (notice-entry-text entry))
     (return-from entry-blocks (entries--report-blocks entry toggle)))
   (when (notice-entry-document entry)
@@ -726,7 +726,9 @@ The arguments and the result are shown in the opened row. A plan update is drawn
   (let* ((tone       (notice-entry-tone entry))
          (body       (notice-entry-body entry))
          (detail     (notice-entry-detail entry))
-         (expanded-p (and detail (entry-expanded-p entry)))
+         (shell      (notice-entry-shell-details entry))
+         (foldable-p (or detail shell))
+         (expanded-p (and foldable-p (entry-expanded-p entry)))
          (style      (text-style ':label))
          (color      (ecase tone
                        (:quiet
@@ -742,7 +744,7 @@ The arguments and the result are shown in the opened row. A plan update is drawn
                                     :mark       (cond
                                                   (expanded-p
                                                    ':open)
-                                                  (detail
+                                                  (foldable-p
                                                    ':closed)
                                                   (t
                                                    (ecase tone
@@ -762,26 +764,25 @@ The arguments and the result are shown in the opened row. A plan update is drawn
                                     :trailing   (and (entry-time entry) (entries--clock (entry-time entry)))
                                     :style      style
                                     :action     (cond
-                                                  (detail
+                                                  (foldable-p
                                                    toggle)
                                                   ((and (notice-entry-channel entry) *entry-channel-opener*)
                                                    (let ((opener  *entry-channel-opener*)
                                                          (channel (notice-entry-channel entry)))
                                                      (lambda () (funcall opener channel)))))
-                                    :margin-top 4))
-         (preview    (or body (and detail (not expanded-p) (entries--last-line detail)))))
+                                    :margin-top 4)))
     (append (when (notice-entry-heading entry)
               (list (make-text-block (spans (notice-entry-heading entry))
                                      :style (text-style ':label-bold) :indent 28 :margin-top 4)))
             (list row)
-            (when preview
-              (let ((style (text-style ':small)))
-                (list (make-text-block (spans (text-clean preview))
-                                       :style style :indent 28 :margin-bottom 6))))
+            (when body
+              (list (make-text-block (spans (text-clean body))
+                                     :style (text-style ':small) :indent 28 :margin-bottom 6)))
             (when expanded-p
-              (list (entries--output-block (entries--preview detail :lines *output-open-lines*)
-                                           :indent 28)))
-            (entries--shell-stream-blocks (notice-entry-shell-details entry) :indent 28))))
+              (append (when detail
+                        (list (entries--output-block (entries--preview detail :lines *output-open-lines*)
+                                                     :indent 28)))
+                      (entries--shell-stream-blocks shell :indent 28))))))
 
 (defmethod entry-blocks ((entry schemas-entry) toggle)
   "Draw a quiet, wrapping list of the groups of tools looked up by the agent."

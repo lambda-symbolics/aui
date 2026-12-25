@@ -264,13 +264,15 @@ The sequence number of the record is SEQUENCE, and the wire JSON is WIRE-JSON."
       (fiveam:is (null (tool-entry-procedure-name entry))))))
 
 (fiveam:test background-shell-notice-displays-retained-output
+  "Test that retained shell output is closed initially and readable after opening."
   (let* ((details '(:exit-code 0 :output-streams ((:stream :combined :head "hello"))
                     :shell-logs ((:captures ((:reference "shell-log:example"))))))
          (notice  (record--job-notice (list :outcome ':success :job-id "exec:1" :summary "transport summary"
-                                           :transcript-shell (list :details details)) nil))
-         (blocks  (entry-blocks notice (constantly nil))))
+                                           :transcript-shell (list :details details)) nil)))
     (fiveam:is (null (notice-entry-detail notice)))
-    (fiveam:is (equal "hello" (paragraph-text (text-block-paragraph (second blocks)))))))
+    (fiveam:is (= 1 (length (entry-blocks notice (constantly nil)))))
+    (setf (entry-expanded-p notice) t)
+    (fiveam:is (equal "hello" (paragraph-text (text-block-paragraph (second (entry-blocks notice (constantly nil)))))))))
 (fiveam:test a-presented-reasoning-summary-is-a-thought-shown-once
     (with-test-projector (transcript projector)
      (projector-apply projector (list ':reasoning :delta "**Checking model limit defaults**"))
