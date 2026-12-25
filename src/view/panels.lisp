@@ -57,9 +57,30 @@ of a thing. Empty tabs contain a short note."
 
 ;;;; -- Agenda --
 
-(-> panel--agenda-card (list) box-block)
-(defun panel--agenda-card (item)
-  "Return the card of the agenda ITEM. The head line contains the status, the identifier and the number of memories of the item. The text of the item follows as Markdown."
+(-> panel--agenda-preview (string) string)
+(defun panel--agenda-preview (text)
+  "Return at most 240 characters of TEXT, followed by an ellipsis if cut."
+  (if (> (length text) 240)
+      (concatenate 'string (string-right-trim '(#\Space #\Newline #\Return #\Tab) (subseq text 0 240)) "…")
+      text))
+
+(-> panel--agenda-open (workbench list) null)
+(defun panel--agenda-open (workbench item)
+  "Open the full text of ITEM in a reader above the current board."
+  (overlay-open workbench
+                (make-instance 'overlay
+                               :kind    ':panel
+                               :title   (format nil "Agenda entry ~A" (getf item :id))
+                               :parent  (workbench-overlay workbench)
+                               :content (make-instance 'box-block
+                                                       :frame-p nil :padding-x 0 :padding-y 0
+                                                       :children (prose-blocks (or (getf item :text) "")
+                                                                               :style (text-style ':body) :breaks-p t))))
+  nil)
+
+(-> panel--agenda-card (workbench list) box-block)
+(defun panel--agenda-card (workbench item)
+  "Return the metadata and a clickable preview of the agenda ITEM."
   (let ((status (getf item :status)))
     (panel--card
      (append
@@ -90,11 +111,13 @@ of a thing. Empty tabs contain a short note."
                    (getf item :id)
                    (and (getf item :memories)
                         (format nil "~D memor~:@P" (length (getf item :memories)))))))
-      (let ((blocks (prose-blocks (or (getf item :text) "") :style (text-style ':list) :breaks-p t)))
-        (when blocks
-          (setf (block-margin-top (first blocks))           0
-                (block-margin-bottom (first (last blocks))) 0))
-        blocks)))))
+      (list (make-instance 'row-block
+                           :identifier (list ':agenda-item (getf item :id))
+                           :title      nil
+                           :paragraph  (make-paragraph (list (make-span (panel--agenda-preview (or (getf item :text) "")) nil))
+                                                       :style (text-style ':list))
+                           :style      (text-style ':list)
+                           :action     (lambda () (panel--agenda-open workbench item))))))))
 
 (-> panel--shown-p (workbench string) boolean)
 (defun panel--shown-p (workbench title)
@@ -139,7 +162,7 @@ of a thing. Empty tabs contain a short note."
                                                (or (position (getf item :status)
                                                              '(:doing :todo :blocked :note :done))
                                                    1)))
-                           #'panel--agenda-card))))
+                           (lambda (item) (panel--agenda-card workbench item))))))
       (if (workbench-demo-p workbench)
           (show (demo-agenda))
           (panel--show-read workbench title
