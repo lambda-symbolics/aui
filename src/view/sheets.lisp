@@ -222,13 +222,13 @@
                                        :height *board-tab-height*
                                        :align  ':right)))
                  (if lit-p
-                     (with-inversion (x top (- *board-tabs-width* 6) *board-tab-height*)
+                     (with-inversion (x top (- *board-tabs-width* 4) *board-tab-height*)
                        (content))
                      (content)))
                (stage-region stage region
                              :x      x
                              :y      top
-                             :width  (- *board-tabs-width* 6)
+                             :width  (- *board-tabs-width* 4)
                              :height *board-tab-height*
                              :action (lambda ()
                                        (setf (overlay-selection overlay) tab
