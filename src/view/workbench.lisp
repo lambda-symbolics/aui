@@ -1344,7 +1344,7 @@ composer until the agent takes it up."
        (workbench-refresh workbench "_autolith/models" "_autolith/state"))
       ((and (consp request) (eq (first request) ':panel))
        (panel-take-output workbench (second request)
-                          (or (and ok-p (panel-output-text workbench (third request) value))
+                          (or (and ok-p (panel-output-text value))
                               (result-event-report event)
                               "The channel had nothing to report.")))
       ((and (consp request) (eq (first request) ':submit))

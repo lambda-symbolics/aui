@@ -263,36 +263,18 @@ of a thing. Empty tabs contain a short note."
   (let ((session (workbench-session workbench)))
     (cond
       ((and session (workbench-attached-p workbench))
-       (workbench-show-panel workbench title nil)
-       (session-operation session (cond ((equal operation "status")
-                                         "_autolith/state")
-                                        ((equal operation "tasks")
-                                         "_autolith/jobs")
-                                        (t
-                                         "_autolith/invoke"))
+       (workbench-show-panel workbench title nil :fit-content-p t)
+       (session-operation session "_autolith/invoke"
                           :params  (portable-object "operation" operation)
                           :request (list ':panel title operation)))
       (t
-       (workbench-show-panel workbench title (panel--empty "Not attached to a channel yet.")))))
+       (workbench-show-panel workbench title (panel--empty "Not attached to a channel yet.") :fit-content-p t))))
   nil)
 
-(-> panel-output-text (workbench string list) (or null string))
-(defun panel-output-text (workbench operation value)
-  "Format a channel snapshot, a list of jobs, or a command's report for its panel."
-  (cond ((equal operation "status")
-         (format nil "Channel: ~A~%Folder: ~A~%Model: ~A~%State: ~A"
-                 (workbench-channel workbench) (workbench-directory workbench)
-                 (or (workbench-model workbench) "unknown")
-                 (if (workbench-working-p workbench) "working" "idle")))
-        ((equal operation "tasks")
-         (let ((jobs (portable-items (portable-get value "items"))))
-           (if jobs
-               (format nil "~{~A~^~%~}" (loop for job in jobs collect
-                                          (format nil "~A  ~A  ~A" (portable-get job "id")
-                                                  (portable-get job "state") (or (portable-get job "summary") ""))))
-               "No jobs.")))
-        (t
-         (or (portable-string (portable-get value "text")) (portable-string (portable-get value "result"))))))
+(-> panel-output-text (list) (or null string))
+(defun panel-output-text (value)
+  "Return the text of the command report VALUE for its panel."
+  (or (portable-string (portable-get value "text")) (portable-string (portable-get value "result"))))
 
 (-> panel-take-output (workbench string string) null)
 (defun panel-take-output (workbench title text)
@@ -321,6 +303,6 @@ of a thing. Empty tabs contain a short note."
                          (transcript-entries (workbench-transcript workbench))
                          :from-end t)))
     (if update
-        (workbench-show-panel workbench "Plan" (entries--plan-steps update))
+        (workbench-show-panel workbench "Plan" (entries--plan-steps update) :fit-content-p t)
         (panel-show-output workbench "Plan" "plan.list")))
   nil)

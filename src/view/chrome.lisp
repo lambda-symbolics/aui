@@ -140,8 +140,6 @@
               (item (if *theme-dark-p* "Use light theme" "Use dark theme")
                     (lambda () (window-toggle-theme workbench)))
               (make-choice)
-              (item "Status"
-                    (lambda () (panel-show-output workbench "Status" "status")))
               (item "Protected folders"
                     (lambda () (panel-show-protected-folders workbench)))
               (item "Plan"
@@ -150,8 +148,6 @@
                     (lambda () (panel-show-agenda workbench)))
               (item "Memories"
                     (lambda () (panel-show-memories workbench)))
-              (item "Jobs"
-                    (lambda () (panel-show-output workbench "Jobs" "tasks")))
               (item "Compact the context now"
                     (lambda () (workbench-submit workbench "(compact)")))
               (make-choice)

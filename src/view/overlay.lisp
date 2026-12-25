@@ -71,6 +71,12 @@
     :initform      nil
     :accessor      overlay-content
     :documentation "The block shown in a panel, or NIL while the block is fetched.")
+   (fit-content-p
+    :initarg       :fit-content-p
+    :initform      nil
+    :reader        overlay-fit-content-p
+    :type          boolean
+    :documentation "Whether the panel height follows its content up to the panel height limit.")
    (tabs
     :initarg       :tabs
     :initform      nil
@@ -244,19 +250,20 @@ is the explanation above the editor."
                                :parent    (overlay--returning workbench)))
   nil)
 
-(-> workbench-show-panel (workbench string list) null)
-(defun workbench-show-panel (workbench title blocks)
-  "Show BLOCKS in a panel titled TITLE. If BLOCKS is empty, the panel is shown as waiting for the content."
+(-> workbench-show-panel (workbench string list &key (:fit-content-p boolean)) null)
+(defun workbench-show-panel (workbench title blocks &key fit-content-p)
+  "Show BLOCKS in a panel titled TITLE. Empty BLOCKS means the content is pending. With FIT-CONTENT-P, fit the height to the content within the panel height limit."
   (overlay-open workbench
                 (make-instance 'overlay
-                               :kind    ':panel
-                               :title   title
-                               :content (and blocks
-                                             (make-instance 'box-block
-                                                            :children  blocks
-                                                            :frame-p   nil
-                                                            :padding-x 0
-                                                            :padding-y 0))))
+                               :kind          ':panel
+                               :title         title
+                               :fit-content-p fit-content-p
+                               :content       (and blocks
+                                                   (make-instance 'box-block
+                                                                  :children  blocks
+                                                                  :frame-p   nil
+                                                                  :padding-x 0
+                                                                  :padding-y 0))))
   nil)
 
 (-> workbench-show-board (workbench string list) null)
@@ -364,7 +371,13 @@ is the explanation above the editor."
       ((:commands :settings)
        (centered (min 760 (- stage-width 48)) (min 640 (- stage-height 96))))
       (:panel
-       (centered (min 900 (- stage-width 48)) (min 760 (- stage-height 64))))
+       (let* ((width   (min 900 (- stage-width 48)))
+              (content (overlay-content overlay))
+              (limit   (min 600 (floor (* stage-height 3) 4) (- stage-height 64))))
+         (centered width
+                   (if (overlay-fit-content-p overlay)
+                       (min limit (+ 28 1 36 (if content (block-layout content (max 80 (- width 58))) 44)))
+                       (min 760 (- stage-height 64))))))
       (:board
        (centered (min 1120 (- stage-width 48)) (min 820 (- stage-height 64))))
       (:picker
