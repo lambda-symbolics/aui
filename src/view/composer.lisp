@@ -230,27 +230,31 @@ follows in the meta ink. A command that needs the terminal says so in amber."
         (channel   (workbench--draft-channel workbench))
         (directory (uiop:xdg-cache-home "aui" "clipboard/")))
     (ensure-directories-exist directory)
-    (uiop:with-temporary-file (:pathname path :directory directory :prefix "clipboard-" :type "png" :keep requested)
-      (setf requested
-            (lightfast:paste-image
-             path
-             (lambda (saved)
-               (with-stage-guard ("Pasting an image")
-                 (cond
-                   (saved
-                    (let ((image (uiop:native-namestring saved)))
-                      (if (equal channel (workbench--draft-channel workbench))
-                          (setf (workbench-attachments workbench)
-                                (append (workbench-attachments workbench) (list image)))
-                          (let ((draft (or (gethash channel (workbench--drafts workbench)) (list "" nil 0))))
-                            (setf (second draft) (append (second draft) (list image))
-                                  (gethash channel (workbench--drafts workbench)) draft))))
-                    (window-arrange workbench)
-                    (workbench-redraw workbench))
-                   (t
-                    (when (probe-file path)
-                      (delete-file path))
-                    (setf (workbench-notice workbench) "could not paste the clipboard image"))))))))))
+    (uiop:with-temporary-file (:pathname path :directory directory :prefix "clipboard-" :type "png" :keep t)
+      (unwind-protect
+           (setf requested
+                 (lightfast:paste-image
+                  path
+                  (lambda (saved)
+                    (with-stage-guard ("Pasting an image")
+                      (cond
+                        (saved
+                         (let ((image (uiop:native-namestring saved)))
+                           (if (equal channel (workbench--draft-channel workbench))
+                               (setf (workbench-attachments workbench)
+                                     (append (workbench-attachments workbench) (list image)))
+                               (let ((draft (or (gethash channel (workbench--drafts workbench)) (list "" nil 0))))
+                                 (setf (second draft) (append (second draft) (list image))
+                                       (gethash channel (workbench--drafts workbench)) draft))))
+                         (window-arrange workbench)
+                         (workbench-redraw workbench))
+                        (t
+                         (when (probe-file path)
+                           (delete-file path))
+                         (setf (workbench-notice workbench) "could not paste the clipboard image")))))))
+        (unless requested
+          (when (probe-file path)
+            (delete-file path)))))))
 
 (-> composer--offered-models (workbench) list)
 (defun composer--offered-models (workbench)
