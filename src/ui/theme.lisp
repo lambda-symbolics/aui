@@ -10,8 +10,8 @@
 (defparameter *ink* '(0 0 0)
   "The color of the foreground.")
 
-(defparameter *green* '(21 121 95)
-  "The brand green on paper. It is used for what is working, live or accepted.")
+(defparameter *green* '(63 182 139)
+  "The Common Lisp green. It is used for what is working, live or accepted.")
 
 (defparameter *green-light* '(63 182 139)
   "The brand green on ink.")
@@ -32,7 +32,7 @@
   "The ink used for defining words in code.")
 
 (defparameter *accents-on-ink*
-  '(((21 121 95) . (63 182 139))
+  '(((63 182 139) . (63 182 139))
     ((138 28 28) . (246 132 120))
     ((140 84 0) . (244 196 96))
     ((22 72 148) . (150 196 252))

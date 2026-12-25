@@ -642,6 +642,13 @@ The arguments and the result are shown in the opened row. A plan update is drawn
       (let* ((status     (tool-entry-status entry))
              (expanded-p (entry-expanded-p entry))
              (seconds    (tool-entry-seconds entry))
+             (color      (ecase status
+                           ((:pending :running)
+                            *amber*)
+                           (:completed
+                            *green*)
+                           (:failed
+                            *red*)))
              (row        (make-instance
                           'row-block
                           :identifier (list ':entry (entry-identifier entry))
@@ -652,10 +659,9 @@ The arguments and the result are shown in the opened row. A plan update is drawn
                                          (if expanded-p ':open ':closed))
                                         (:failed
                                          ':cross))
-                          :mark-color (and (eq status ':failed) *red*)
-                           :title     (append (list (make-span (format nil "~A  " (or (tool-entry-procedure-name entry) (tool-entry-name entry)))
-                                                               (text-style ':label-bold
-                                                                           :color (if (eq status ':failed) *red* *amber*))))
+                          :mark-color color
+                          :title      (append (list (make-span (format nil "~A  " (or (tool-entry-procedure-name entry) (tool-entry-name entry)))
+                                                               (text-style ':label-bold :color color)))
                                               (when (tool-entry-procedure-name entry)
                                                 (list (make-span "procedure  " (text-style ':meta))))
                                               (cond ((entries--protected-path-refusal-p entry)
