@@ -181,9 +181,9 @@
            (apply #'make-instance 'notice-entry :channel channel
                   :text                                  (format nil "~A~A in ~A"
                                                                  (if (eq delivery ':mention)
-                                                                     (format nil "~{~A~^, ~}: "
-                                                                             (mapcar (lambda (item) (or (getf item :label) (getf item :participant-id)))
-                                                                                     (getf data :mentioned)))
+                                                                     (format nil "~{~A~^, ~} was mentioned by "
+                                                                            (mapcar (lambda (item) (or (getf item :label) (getf item :participant-id)))
+                                                                                    (getf data :mentioned)))
                                                                      "")
                                                                  (or author "participant") (or channel "channel"))
                   properties)
