@@ -199,42 +199,61 @@ be typeset is shown as a line with the error."
 
 (-> document--items-for (document vector) vector)
 (defun document--items-for (document entries)
-  "Return the items of ENTRIES in order. Entries that already have an item in DOCUMENT keep it."
+  "Return the items of ENTRIES in order. Preserve measured heights for entries with the same identifier."
   (let ((items (document--items document)))
     (if (document--aligned-p items entries)
         (loop for index from (length items) below (length entries)
               do (vector-push-extend (document--new-item (aref entries index)) items)
               finally (return items))
-        (let ((known (make-hash-table :test #'eq))
+        (let ((known (make-hash-table :test #'equal))
               (next  (make-array (length entries) :adjustable t :fill-pointer 0)))
           (loop for item across items
-                do (setf (gethash (item-entry item) known) item))
+                for entry = (item-entry item)
+                do (setf (gethash (or (entry-identifier entry) entry) known) item))
           (loop for entry across entries
-                do (vector-push (or (gethash entry known) (document--new-item entry)) next))
+                for item = (or (gethash (or (entry-identifier entry) entry) known)
+                               (document--new-item entry))
+                do (unless (eq (item-entry item) entry)
+                     (setf (item-entry item)    entry
+                           (item-revision item) -1))
+                   (vector-push item next))
           next))))
+
+(-> document--surviving-anchor (document vector) (or null item))
+(defun document--surviving-anchor (document items)
+  "Return the visible item if it survives in ITEMS, otherwise a following or preceding item."
+  (unless (document-following-p document)
+    (let ((old   (document--items document))
+          (index (or (document--item-at document (document-scroll document)) 0))
+          (kept  (make-hash-table :test #'eq)))
+      (loop for item across items do (setf (gethash item kept) t))
+      (or (loop for position from index below (length old)
+                for item = (aref old position)
+                when (gethash item kept) return item)
+          (loop for position downfrom (1- index) to 0
+                for item = (aref old position)
+                when (gethash item kept) return item)))))
 
 (-> document-sync (document integer) null)
 (defun document-sync (document width)
   "Update the items to the entries of the transcript, for a column of WIDTH.
 
-This function does not lay out any entry. If entries are added in front, such
-as an earlier page of history, the scroll is adjusted so that the same entries are in view."
+This function does not lay out any entry. Preserve the position within the
+first visible entry that survives a transcript update."
   (let* ((transcript (document-transcript document))
          (entries    (transcript-entries transcript)))
     (setf (document--column-width document) width)
     (unless (= (transcript-revision transcript) (document--laid-revision document))
       (let* ((old      (document--items document))
              (first    (and (plusp (length old)) (item-entry (aref old 0))))
-             (old-top  (and first (item-top (aref old 0))))
              (selected (document--anchor document))
-             (items    (document--items-for document entries)))
+             (items    (document--items-for document entries))
+             (anchor   (document--surviving-anchor document items))
+             (old-top  (and anchor (item-top anchor))))
         (setf (document--items document) items)
         (document--place-items document)
-        ;; If a page was added in front, keep the old first entry at the same place.
-        (when (and first old-top (not (document-following-p document)))
-          (let ((moved (find first items :key #'item-entry)))
-            (when (and moved (/= (item-top moved) old-top))
-              (incf (document-scroll document) (- (item-top moved) old-top)))))
+        (when anchor
+          (incf (document-scroll document) (- (item-top anchor) old-top)))
         (when (and selected (not (and (plusp (length entries)) (eq (aref entries 0) first))))
           (setf (document--anchor document) nil
                 (document--focus document)  nil)))
