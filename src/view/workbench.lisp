@@ -801,12 +801,15 @@ more after the answer arrives, because only the last answer matters."
         (cons "permissions" 'composer--choose-mode)
         (cons "agenda" 'panel-show-agenda)
         (cons "memories" 'panel-show-memories)
+        (cons "facts" 'facts-show)
+        (cons "fact" 'facts-show)
+        (cons "why" 'facts-show)
         (cons "open" 'window-focus-filter)
         (cons "new" 'workbench-new-channel))
   "A list of the commands that open a view of the window if they are given no argument. Each entry is (NAME . FUNCTION). FUNCTION is called with the workbench and opens the view. In the terminal, these commands open a picker or a page.")
 
 (defparameter *terminal-only-commands*
-  '("onboard" "close" "exit" "detach" "rollback" "auth" "complain" "wtf")
+  '("close" "exit" "detach" "rollback" "complain" "wtf")
   "The commands that need a terminal and have no counterpart in the window yet. These commands are left out of the lists.")
 
 (-> command-text-name (string) (values (or null string) boolean))
@@ -826,13 +829,27 @@ TEXT is a Lisp form such as (model). The name is NIL if TEXT is not a form."
                   (plusp (length rest))))
         (values nil nil))))
 
+(-> workbench--operation-rows (t) list)
+(defun workbench--operation-rows (catalog)
+  "Include server catalogue entries for commands with a local view."
+  (let ((rows    (copy-list (portable-items (portable-get catalog "items"))))
+        (handled (append (mapcar #'first *interface-commands*) '("rename" "tell" "auth" "onboard"))))
+    (dolist (entry (portable-items (portable-get catalog "completions")))
+      (multiple-value-bind (name arguments-p) (command-text-name (portable-get entry "name" ""))
+        (when (and name (not arguments-p) (member name handled :test #'string=)
+                   (not (find name rows :key (lambda (row) (portable-get row "name")) :test #'equal)))
+          (setf rows (append rows (list (portable-object "name" name "kind" "command"
+                                                       "description" (portable-get entry "description")
+                                                       "argumentHint" (portable-get entry "argument"))))))))
+    rows))
+
 (-> workbench-run-interface-command (workbench string) boolean)
 (defun workbench-run-interface-command (workbench name)
   "Open the view of the window for the command NAME. Return T if there is such a view."
   (let ((command (assoc name *interface-commands* :test #'string=)))
-    (when command
-      (funcall (rest command) workbench)
-      t)))
+    (if command
+        (progn (funcall (rest command) workbench) t)
+        (workbench-run-client-command workbench (format nil "(~A)" name)))))
 
 (defparameter *history-recall-limit* 200
   "The number of sent texts kept for recall with the arrow keys.")
@@ -866,9 +883,11 @@ composer until the agent takes it up."
        t)
       ;; Open the view of the window for commands that open a picker in the terminal.
       ((and (not first-p)
-            (multiple-value-bind (name arguments-p) (command-text-name trimmed)
-              (and name (not arguments-p)
-                   (workbench-run-interface-command workbench name))))
+            (or (facts-handle-command workbench trimmed)
+                (workbench-run-client-command workbench trimmed)
+                (multiple-value-bind (name arguments-p) (command-text-name trimmed)
+                  (and name (not arguments-p)
+                       (workbench-run-interface-command workbench name)))))
        t)
       ((and start-p (workbench--picker-p workbench))
        (let ((submission (list text images)))
@@ -1245,7 +1264,7 @@ composer until the agent takes it up."
          (setf (workbench-state workbench) value)))
       ((equal request "_autolith/operations")
        (when ok-p
-        (setf (workbench-operations workbench) (portable-items (portable-get value "items"))
+         (setf (workbench-operations workbench) (workbench--operation-rows value)
               (workbench--completion-revision workbench) (portable-get value "revision"))))
       ((equal request "_autolith/settings")
        (when ok-p

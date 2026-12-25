@@ -68,6 +68,7 @@
        (:file "workspace")
        (:file "highlight")
        (:file "session")
+       (:file "facts")
        (:file "launch")))
      (:module "view"
       :serial t
@@ -93,6 +94,8 @@
        (:file "catalogs")
        (:file "sheets")
        (:file "panels")
+       (:file "facts")
+       (:file "command-views")
        (:file "console")
        (:file "window")
        (:file "demo")))

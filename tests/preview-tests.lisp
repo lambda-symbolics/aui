@@ -16,9 +16,9 @@
         (portable-object "name"        "model"
                          "kind"        "command"
                          "description" "pick a registered provider model and reasoning effort")
-        (portable-object "name"        "auth"
+        (portable-object "name"        "close"
                          "kind"        "command"
-                         "description" "pick and authenticate a registered provider")
+                         "description" "close the terminal view")
         (portable-object "name"        "shell.run"
                          "kind"        "tool"
                          "description" "run a command"))
@@ -74,4 +74,4 @@
 (fiveam:test a-terminal-only-command-says-so
   (fiveam:is (string= "terminal only"
                       (command-preview-note
-                         (draft-command-preview "(auth" *test-operations*)))))
+                         (draft-command-preview "(close" *test-operations*)))))
