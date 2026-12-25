@@ -324,11 +324,26 @@ If BAND-P is true, a band of dither is drawn under the header."
   (multiple-value-bind (minutes rest) (floor seconds 60)
     (format nil "~D:~2,'0D" minutes rest)))
 
+(-> chrome--worked-seconds (workbench &optional integer) (or null integer))
+(defun chrome--worked-seconds (workbench &optional (now (get-internal-real-time)))
+  "Return accumulated channel work plus the current activity at monotonic NOW."
+  (let* ((state    (workbench-state workbench))
+         (worked   (portable-get state "workedSeconds"))
+         (elapsed  (portable-get state "elapsedMs"))
+         (observed (workbench-timing-observed-at workbench)))
+    (when (typep worked '(real 0))
+      (floor (+ worked
+                (if (typep elapsed '(real 0)) (/ elapsed 1000) 0)
+                (if observed
+                    (/ (max 0 (- now observed)) internal-time-units-per-second)
+                    0))))))
+
 (-> status-paint (workbench stage &key (:x integer) (:y integer) (:width integer)) null)
 (defun status-paint (workbench stage &key x y width)
-  "Draw the status line under the composer. While the agent works, the line contains the time since the turn started. Otherwise, it contains the folder of the channel. The use of the context is drawn at the right.
+  "Draw activity timing, accumulated channel work and context use below the composer.
 
-Context counts estimated by Autolith start with a tilde."
+The folder appears when the channel is idle. Accumulated work appears when
+tracked and space permits. Context estimates start with a tilde."
   (let* ((meta   (text-style ':meta))
          (height *status-height*)
          (right  (+ x width)))
@@ -351,6 +366,20 @@ Context counts estimated by Autolith start with a tilde."
                         :tooltip (format nil "Context: ~:[~;about ~]~D of ~D tokens~:[~;, estimated~]"
                                          estimated-p used limit estimated-p))
           (setf right (- bar-x 14)))))
+    (let ((worked (chrome--worked-seconds workbench)))
+      (when worked
+        (setf (stage-animating-p stage) t)
+        (let* ((label   (format nil "worked ~A" (chrome--elapsed worked)))
+               (label-w (text-width label meta)))
+          (when (>= (- right x) (+ label-w 124))
+            (paint-text-in label meta :x (- right label-w) :y y :width label-w :height height)
+            (stage-region stage ':worked-time
+                          :x       (- right label-w)
+                          :y       y
+                          :width   label-w
+                          :height  height
+                          :tooltip "Accumulated channel work, including the current activity")
+            (decf right (+ label-w 14))))))
     (cond
       ((portable-get (workbench-state workbench) "annealingProgress")
        (let* ((progress (portable-get (workbench-state workbench) "annealingProgress"))

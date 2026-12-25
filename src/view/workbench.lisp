@@ -92,6 +92,11 @@
     :accessor      workbench-working-since
     :type          (or null integer)
     :documentation "The universal time at which the current work began.")
+   (timing-observed-at
+    :initform      nil
+    :accessor      workbench-timing-observed-at
+    :type          (or null integer)
+    :documentation "The monotonic time of the latest elapsed-time snapshot.")
    (approval
     :initform      nil
     :accessor      workbench-approval
@@ -450,6 +455,7 @@ goal comes from the newest goal record seen in the history and in live events."
           (workbench--completion-revision workbench) nil
           (workbench-working-p workbench)     nil
           (workbench-working-since workbench) nil
+          (workbench-timing-observed-at workbench) nil
           (workbench-approval workbench)      nil
           (workbench--deletion workbench)    nil
           (workbench-pending workbench)       nil
@@ -1081,6 +1087,8 @@ composer until the agent takes it up."
 (-> workbench--native-state (workbench list) null)
 (defun workbench--native-state (workbench state)
   "Apply the fields in native channel STATE to the window."
+  (when (get-properties state '(:elapsed-ms))
+    (setf (workbench-timing-observed-at workbench) (get-internal-real-time)))
   (let* ((known  (workbench-state workbench))
          (update (session--portable-value state))
          (status (copy-list (workbench-status workbench))))
