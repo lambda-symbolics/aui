@@ -68,6 +68,12 @@ letters of the label."
     :reader        button-block-label
     :type          string
     :documentation "The label of the button.")
+   (align
+    :initarg       :align
+    :initform      ':left
+    :reader        button-block-align
+    :type          (member :left :right)
+    :documentation "The side of the available width at which the button is drawn.")
    (action
     :initarg       :action
     :reader        button-block-action
@@ -81,13 +87,14 @@ letters of the label."
   30)
 
 (defmethod block-paint ((block button-block) x y)
-  "Draw the button at the left edge of the block. The button is as wide as the label."
+  "Draw the label-width button at the specified side of the block."
   (when *paint-stage*
-    (let ((label (button-block-label block)))
+    (let* ((label (button-block-label block))
+           (width (min (block-width block) (+ 28 (text-width label (text-style ':label-bold))))))
       (paint-button *paint-stage* (button-block-identifier block) label
-                    :x      x
+                    :x      (if (eq (button-block-align block) ':right) (+ x (- (block-width block) width)) x)
                     :y      y
-                    :width  (min (block-width block) (+ 28 (text-width label (text-style ':label-bold))))
+                    :width  width
                     :height (block-height block)
                     :action (button-block-action block))))
   nil)

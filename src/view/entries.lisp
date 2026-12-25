@@ -485,7 +485,7 @@ Removed lines are red and added lines are green."
                                                                     :style (text-style ':code) :wrap ':anywhere :hanging 18))
                                          (make-instance 'button-block
                                                         :identifier (list ':copy-diff (entry-identifier entry))
-                                                        :label "Copy diff" :margin-top 6
+                                                       :label "copy diff" :align ':right :margin-top 6
                                                         :action     (lambda () (lightfast:copy-text patch))))))))
 
 (-> entries--resource-edit-blocks (tool-entry boolean) list)
