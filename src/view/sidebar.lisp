@@ -14,7 +14,9 @@
 (-> sidebar--row-height (list) integer)
 (defun sidebar--row-height (entry)
   "Return the height of ENTRY in the channel tree."
-  (if (eq (getf entry :kind) ':channel) *sidebar-channel-height* *sidebar-row-height*))
+  (if (and (eq (getf entry :kind) ':channel) (portable-string (getf entry :title)))
+      *sidebar-channel-height*
+      *sidebar-row-height*))
 
 (defparameter *sidebar-docked-minimum* 980
   "The minimum width of a window that has the channel list beside the conversation.")
@@ -161,7 +163,7 @@ Channels in open and closed groups are searched."
                          (equal identifier (workbench-channel workbench))))
          (hot-p      (stage-hot-p stage region))
          (indent     (+ 26 (sidebar--indent entry)))
-         (height     *sidebar-channel-height*)
+         (height     (sidebar--row-height entry))
          (unread     (or (getf entry :unread) 0))
          (mentions   (or (getf entry :mentions) 0))
          (pending    (or (getf entry :pending) 0)))
