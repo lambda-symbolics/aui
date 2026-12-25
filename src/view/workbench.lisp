@@ -102,6 +102,11 @@
     :accessor      workbench-compacting-since
     :type          (or null integer)
     :documentation "The monotonic time at which the current compaction indicator began.")
+   (compacting-timer
+    :initform      nil
+    :accessor      workbench--compacting-timer
+    :type          (or null integer)
+    :documentation "The pending repaint timeout for the next compaction blink boundary.")
    (approval
     :initform      nil
     :accessor      workbench-approval
@@ -444,9 +449,42 @@ goal comes from the newest goal record seen in the history and in live events."
 
 ;;;; -- Opening and Leaving Channels --
 
+(-> workbench--stop-compacting (workbench) null)
+(defun workbench--stop-compacting (workbench)
+  "Cancel the pending compaction repaint and clear its phase origin."
+  (let ((timer (shiftf (workbench--compacting-timer workbench) nil)))
+    (setf (workbench-compacting-since workbench) nil)
+    (when timer
+      (lightfast:remove-timeout timer)))
+  nil)
+
+(-> workbench--schedule-compacting (workbench) null)
+(defun workbench--schedule-compacting (workbench)
+  "Schedule one repaint at the next half-cycle of the original three-Hz blink."
+  (let ((started (workbench-compacting-since workbench))
+        (stage   (workbench-stage workbench)))
+    (when (and started stage (not (workbench--compacting-timer workbench)))
+      (let* ((now   (get-internal-real-time))
+             (phase (floor (* 6 (- now started)) internal-time-units-per-second))
+             (due   (+ started (ceiling (* (1+ phase) internal-time-units-per-second) 6)))
+             (timer nil))
+        (setf timer
+              (lightfast:add-timeout
+               (/ (- due now) internal-time-units-per-second)
+               (lambda ()
+                 (with-stage-guard ("Drawing compaction activity")
+                   (when (eql timer (workbench--compacting-timer workbench))
+                     (setf (workbench--compacting-timer workbench) nil)
+                     (stage-redraw stage)
+                     (stage-flush stage)
+                     (workbench--schedule-compacting workbench)))))
+              (workbench--compacting-timer workbench) timer))))
+  nil)
+
 (-> workbench--reset-channel (workbench) null)
 (defun workbench--reset-channel (workbench)
   "Clear the state of the channel shown and start an empty transcript."
+  (workbench--stop-compacting workbench)
   (images-forget)
   (let ((transcript (make-transcript)))
     (setf (workbench-transcript workbench)    transcript
@@ -461,7 +499,6 @@ goal comes from the newest goal record seen in the history and in live events."
           (workbench-working-p workbench)     nil
           (workbench-working-since workbench) nil
           (workbench-timing-observed-at workbench) nil
-          (workbench-compacting-since workbench) nil
           (workbench-approval workbench)      nil
           (workbench--deletion workbench)    nil
           (workbench-pending workbench)       nil
@@ -765,6 +802,7 @@ regardless of which channel is shown when the function returns."
 (-> workbench-close (workbench) null)
 (defun workbench-close (workbench)
   "Leave the channel shown and stop watching the world."
+  (workbench--stop-compacting workbench)
   (let ((session (workbench-session workbench)))
     (when session
       (session-close session)
@@ -1094,9 +1132,12 @@ composer until the agent takes it up."
 (defun workbench--native-state (workbench state)
   "Apply the fields in native channel STATE to the window."
   (when (get-properties state '(:compacting-p))
-    (setf (workbench-compacting-since workbench)
-          (when (getf state :compacting-p)
-            (or (workbench-compacting-since workbench) (get-internal-real-time)))))
+    (if (getf state :compacting-p)
+        (progn
+          (unless (workbench-compacting-since workbench)
+            (setf (workbench-compacting-since workbench) (get-internal-real-time)))
+          (workbench--schedule-compacting workbench))
+        (workbench--stop-compacting workbench)))
   (when (get-properties state '(:elapsed-ms))
     (setf (workbench-timing-observed-at workbench) (get-internal-real-time)))
   (let* ((known  (workbench-state workbench))

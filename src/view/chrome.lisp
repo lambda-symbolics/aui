@@ -365,7 +365,6 @@ tracked and space permits. Context estimates start with a tilde."
         (let* ((style (text-style ':meta-bold :color *amber*))
                (label "COMPACTING")
                (wide  (text-width label style)))
-          (setf (stage-animating-p stage) t)
           (when (chrome--compacting-visible-p
                  (/ (- (get-internal-real-time) started) internal-time-units-per-second))
             (paint-text-in label style :x (- right wide) :y y :width wide :height height))
