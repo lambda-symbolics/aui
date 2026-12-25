@@ -338,6 +338,15 @@ If BAND-P is true, a band of dither is drawn under the header."
                     (/ (max 0 (- now observed)) internal-time-units-per-second)
                     0))))))
 
+(-> chrome--annealing-color (real) list)
+(defun chrome--annealing-color (seconds)
+  "Return the terminal blue fade at monotonic SECONDS, with a two-second cycle."
+  (let* ((phase (mod (* seconds 1/2) 1))
+         (dip   (/ (- 1 (cos (* 2 pi phase))) 2))
+         (alpha (/ (round (* 15 (- 1 (expt dip 2.5d0)))) 15)))
+    (mapcar (lambda (ground blue) (round (+ ground (* alpha (- blue ground)))))
+            *paper* *annealing-blue*)))
+
 (-> status-paint (workbench stage &key (:x integer) (:y integer) (:width integer)) null)
 (defun status-paint (workbench stage &key x y width)
   "Draw activity timing, accumulated channel work and context use below the composer.
@@ -383,16 +392,15 @@ tracked and space permits. Context estimates start with a tilde."
     (cond
       ((portable-get (workbench-state workbench) "annealingProgress")
        (let* ((progress (portable-get (workbench-state workbench) "annealingProgress"))
-              (phase    (portable-get progress "phase" "review"))
               (done     (portable-get progress "completed" 0))
-              (total    (portable-get progress "total" 0)))
+              (total    (portable-get progress "total" 0))
+              (color    (chrome--annealing-color (/ (get-internal-real-time) internal-time-units-per-second))))
          (setf (stage-animating-p stage) t)
-         (paint-spinner x (+ y (floor (- height 14) 2)) :size 14 :phase (stage-phase stage) :color *amber*)
-         (paint-text-in (format nil "annealing: ~A~@[ (~D%)~]" phase
+         (paint-text-in (format nil "ANNEALING~@[ ~D%~]"
                                 (when (and (realp total) (plusp total) (realp done))
-                                  (round (* 100 (min 1 (/ done total))))))
-                        (text-style ':meta :color *amber*)
-                        :x (+ x 22) :y y :width (max 0 (- right x 22)) :height height)))
+                                  (floor (* 100 (min 1 (/ done total))))))
+                        (text-style ':meta-bold :color color)
+                        :x x :y y :width (max 0 (- right x)) :height height)))
       ((workbench-working-p workbench)
        (setf (stage-animating-p stage) t)
        (paint-spinner x (+ y (floor (- height 14) 2)) :size 14 :phase (stage-phase stage) :color *green*)

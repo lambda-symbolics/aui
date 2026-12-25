@@ -25,6 +25,9 @@
 (defparameter *blue* '(22 72 148)
   "The ink used for code among prose, for links and for the step in hand.")
 
+(defparameter *annealing-blue* '(0 135 215)
+  "The terminal annealing blue, used in both window themes.")
+
 (defparameter *plum* '(112 38 118)
   "The ink used for defining words in code.")
 
