@@ -346,6 +346,11 @@ If BAND-P is true, a band of dither is drawn under the header."
     (mapcar (lambda (ground blue) (round (+ ground (* alpha (- blue ground)))))
             *paper* *annealing-blue*)))
 
+(-> chrome--compacting-visible-p (real) boolean)
+(defun chrome--compacting-visible-p (seconds)
+  "Return true during the visible half of three compaction flashes per second."
+  (evenp (floor (* 6 (max 0 seconds)))))
+
 (-> status-paint (workbench stage &key (:x integer) (:y integer) (:width integer)) null)
 (defun status-paint (workbench stage &key x y width)
   "Draw activity timing, accumulated channel work and context use below the composer.
@@ -355,8 +360,18 @@ tracked and space permits. Context estimates start with a tilde."
   (let* ((meta   (text-style ':meta))
          (height *status-height*)
          (right  (+ x width)))
+    (let ((started (workbench-compacting-since workbench)))
+      (when started
+        (let* ((style (text-style ':meta-bold :color *amber*))
+               (label "COMPACTING")
+               (wide  (text-width label style)))
+          (setf (stage-animating-p stage) t)
+          (when (chrome--compacting-visible-p
+                 (/ (- (get-internal-real-time) started) internal-time-units-per-second))
+            (paint-text-in label style :x (- right wide) :y y :width wide :height height))
+          (decf right (+ wide 14)))))
     (multiple-value-bind (used limit estimated-p) (workbench-context workbench)
-      (when (and used limit (plusp limit))
+      (when (and (not (workbench-compacting-since workbench)) used limit (plusp limit))
         (let* ((label   (format nil "~:[~;~~~]~A / ~A" estimated-p (chrome--count used) (chrome--count limit)))
                (label-w (text-width label meta))
                (bar-w   64)

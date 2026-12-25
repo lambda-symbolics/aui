@@ -97,6 +97,11 @@
     :accessor      workbench-timing-observed-at
     :type          (or null integer)
     :documentation "The monotonic time of the latest elapsed-time snapshot.")
+   (compacting-since
+    :initform      nil
+    :accessor      workbench-compacting-since
+    :type          (or null integer)
+    :documentation "The monotonic time at which the current compaction indicator began.")
    (approval
     :initform      nil
     :accessor      workbench-approval
@@ -456,6 +461,7 @@ goal comes from the newest goal record seen in the history and in live events."
           (workbench-working-p workbench)     nil
           (workbench-working-since workbench) nil
           (workbench-timing-observed-at workbench) nil
+          (workbench-compacting-since workbench) nil
           (workbench-approval workbench)      nil
           (workbench--deletion workbench)    nil
           (workbench-pending workbench)       nil
@@ -1087,6 +1093,10 @@ composer until the agent takes it up."
 (-> workbench--native-state (workbench list) null)
 (defun workbench--native-state (workbench state)
   "Apply the fields in native channel STATE to the window."
+  (when (get-properties state '(:compacting-p))
+    (setf (workbench-compacting-since workbench)
+          (when (getf state :compacting-p)
+            (or (workbench-compacting-since workbench) (get-internal-real-time)))))
   (when (get-properties state '(:elapsed-ms))
     (setf (workbench-timing-observed-at workbench) (get-internal-real-time)))
   (let* ((known  (workbench-state workbench))
