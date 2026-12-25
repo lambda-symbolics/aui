@@ -68,6 +68,12 @@ If it is NIL, an identifier is assigned on insertion.")
     :type          (or null string)
     :documentation "The participant who wrote the message, or NIL if the person wrote it.
 Messages from other channels have a sender.")
+   (recipient
+    :initarg       :recipient
+    :initform      nil
+    :reader        user-entry-recipient
+    :type          (or null string)
+    :documentation "The exact destination channel identifier of a participant message, or NIL.")
    (origin
     :initarg       :origin
     :initform      nil

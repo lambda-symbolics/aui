@@ -187,7 +187,8 @@
                                                                      "")
                                                                  (or author "participant") (or channel "channel"))
                   properties)
-           (apply #'make-instance 'user-entry :text text :sender (and delivery author) :origin channel properties))))))
+           (apply #'make-instance 'user-entry :text text :sender (and delivery author)
+                  :recipient (and delivery (getf data :channel-id)) :origin (getf data :source-channel-id) properties))))))
 
 (-> native-transcript--entry (list) (or null entry))
 (defun native-transcript--entry (record)

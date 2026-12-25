@@ -112,17 +112,21 @@ The text is Markdown, and the line breaks in it are kept."
 (-> entries--participant-blocks (user-entry function) list)
 (defun entries--participant-blocks (entry toggle)
   "Return a closed message row with the sender and a preview. Open messages contain the full Markdown body."
-  (let* ((origin     (user-entry-origin entry))
+  (let* ((recipient  (user-entry-recipient entry))
+         (origin     (user-entry-origin entry))
+         (channel    (or recipient origin))
          (opener     *entry-channel-opener*)
          (expanded-p (entry-expanded-p entry))
          (row        (make-instance 'row-block
                                     :identifier (list ':entry (entry-identifier entry))
                                     :mark       (if expanded-p ':open ':closed)
                                     :title      (append (list (make-span (user-entry-sender entry) (text-style ':label-bold)))
-                                                        (when origin
-                                                          (list (make-span (format nil " (~A)" (channel-display-name origin))
+                                                        (when channel
+                                                          (list (make-span (if recipient
+                                                                               (format nil " to ~A" recipient)
+                                                                               (format nil " (~A)" (channel-display-name origin)))
                                                                            (text-style ':meta :color *blue*)
-                                                                           :link (when opener (lambda () (funcall opener origin))))))
+                                                                           :link (when opener (lambda () (funcall opener channel))))))
                                                         (list (make-span (format nil "  ~A" (entries--one-line (user-entry-text entry))) nil)))
                                     :style      (text-style ':label)
                                     :action     toggle :margin-top 12 :margin-bottom 6)))
