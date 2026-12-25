@@ -138,11 +138,12 @@ menu. If MARK-COLOR is given, a dot of that color is drawn before the label."
       (stage-region stage identifier :x x :y y :width width :height height :action action :tooltip tooltip))
     width))
 
-(-> paint-badge (string &key (:right integer) (:y integer) (:height integer)) integer)
-(defun paint-badge (text &key (right 0) (y 0) (height 18))
-  "Draw TEXT as a small inverted badge and return the width of the badge. The right edge of the badge is at RIGHT."
+(-> paint-badge (string &key (:right integer) (:y integer) (:height integer) (:width (or null integer))) integer)
+(defun paint-badge (text &key (right 0) (y 0) (height 18) width)
+  "Draw TEXT as an inverted badge at RIGHT and return its width.
+Use WIDTH pixels when supplied, or fit the text with horizontal padding."
   (let* ((style (text-style ':meta-bold))
-         (width (+ 10 (text-width text style)))
+         (width (or width (+ 10 (text-width text style))))
          (box-h (min height 18))
          (box-y (+ y (floor (- height box-h) 2))))
     (with-inversion ((- right width) box-y width box-h)
