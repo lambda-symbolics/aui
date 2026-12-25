@@ -15,16 +15,19 @@
 (-> session-fact (session string) list)
 (defun session-fact (session reference)
   "Resolve the exact visible REFERENCE or a case-sensitive identifier prefix. Return a detail, ambiguous summaries or a missing result."
-  (let* ((items (session-facts session))
-         (exact (find-if (lambda (item)
-                           (or (equal reference (getf item :id)) (equal reference (getf item :uri))))
-                         items))
+  (let* ((items   (session-facts session))
+         (exact   (find-if (lambda (item)
+                             (or (equal reference (getf item :id)) (equal reference (getf item :uri))))
+                           items))
          (matches (if exact (list exact)
                       (remove-if-not (lambda (item) (uiop:string-prefix-p reference (getf item :id))) items))))
     (cond
-      ((null matches) (list :status ':missing :reference reference))
-      ((rest matches) (list :status ':ambiguous :reference reference :items matches))
-      (t (list :status ':found :fact (session--call session ':fact-get (list :fact-id (getf (first matches) :id))))))))
+      ((null matches)
+       (list :status ':missing :reference reference))
+      ((rest matches)
+       (list :status ':ambiguous :reference reference :items matches))
+      (t
+       (list :status ':found :fact (session--call session ':fact-get (list :fact-id (getf (first matches) :id))))))))
 
 (-> session-fact-forget (session list) list)
 (defun session-fact-forget (session fact)

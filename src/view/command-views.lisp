@@ -11,9 +11,9 @@
       (handler-case
           (with-standard-io-syntax
             (let ((*read-eval* nil)
-                  (*package* (find-package '#:aui)))
+                  (*package*   (find-package '#:aui)))
               (with-input-from-string (stream text)
-                (let* ((end (gensym "END"))
+                (let* ((end  (gensym "END"))
                        (form (read stream nil end)))
                   (when (and (consp form) (alexandria:proper-list-p form)
                              (symbolp (first form))
@@ -24,15 +24,15 @@
 (-> command-view--resolve (workbench string function) null)
 (defun command-view--resolve (workbench designator show)
   "Resolve DESIGNATOR on the server and call SHOW with its exact channel ID."
-  (let ((world (workbench-world workbench))
+  (let ((world      (workbench-world workbench))
         (generation (workbench-generation workbench))
-        (source (workbench-channel workbench)))
+        (source     (workbench-channel workbench)))
     (panel--show-read
      workbench (format nil "Find ~A" designator)
      :read (lambda ()
              (world-connect world)
              (getf (world-request world ':resolve :designator designator
-                                 :channel-id source)
+                                 :channel-id                  source)
                    :channel-id))
      :show (lambda (identifier)
              (when (= generation (workbench-generation workbench))
@@ -46,9 +46,9 @@
 (-> command-view--rename (workbench) null)
 (defun command-view--rename (workbench)
   "Pick an agent and ask for its new name, keeping the rename on the server."
-  (let ((world (workbench-world workbench))
+  (let ((world      (workbench-world workbench))
         (generation (workbench-generation workbench))
-        (current (workbench-channel workbench)))
+        (current    (workbench-channel workbench)))
     (panel--show-read
      workbench "Rename an agent"
      :read (lambda ()
@@ -59,17 +59,17 @@
              (when (= generation (workbench-generation workbench))
                (when (and current
                           (not (find current participants :test #'equal
-                                     :key (lambda (participant) (getf participant :residence)))))
+                                     :key                       (lambda (participant) (getf participant :residence)))))
                  (push (list :name "" :residence current) participants))
                (if participants
                    (workbench-pick
                     workbench
                     (mapcar (lambda (participant)
-                              (make-choice :label (if (getf participant :identifier)
-                                                      (getf participant :name)
-                                                      "This channel's agent")
+                              (make-choice :label  (if (getf participant :identifier)
+                                                       (getf participant :name)
+                                                       "This channel's agent")
                                            :detail (getf participant :residence)
-                                           :value participant))
+                                           :value  participant))
                             participants)
                     (lambda (participant)
                       (workbench-ask
@@ -82,7 +82,7 @@
                                 (format nil "(rename ~S ~S)" (getf participant :identifier) name)
                                 (format nil "(rename ~S)" name)))))
                        :initial (getf participant :name)
-                       :note "the name of the agent in @mentions"))
+                       :note    "the name of the agent in @mentions"))
                     :title "Rename an agent")
                    (workbench-show-panel workbench "Rename an agent"
                                          (panel--empty "No agents yet.")))))))
@@ -100,7 +100,7 @@
 (-> command-view--tell (workbench) null)
 (defun command-view--tell (workbench)
   "Pick a channel from a complete server catalogue, then ask for the message."
-  (let ((world (workbench-world workbench))
+  (let ((world      (workbench-world workbench))
         (generation (workbench-generation workbench)))
     (panel--show-read
      workbench "Send a message"
@@ -116,13 +116,13 @@
                    (workbench-pick
                     workbench
                     (mapcar (lambda (channel)
-                              (make-choice :label (if (eq (getf channel :kind) ':home)
-                                                      "Home"
-                                                      (or (getf channel :name)
-                                                          (getf channel :display-id)
-                                                          (getf channel :channel-id)))
+                              (make-choice :label  (if (eq (getf channel :kind) ':home)
+                                                       "Home"
+                                                       (or (getf channel :name)
+                                                           (getf channel :display-id)
+                                                           (getf channel :channel-id)))
                                            :detail (getf channel :title)
-                                           :value (getf channel :channel-id)))
+                                           :value  (getf channel :channel-id)))
                             channels)
                     (lambda (identifier) (command-view--tell-to workbench identifier))
                     :title "Send a message")
@@ -135,14 +135,19 @@
   "Convert authored lesson BODY to AUI spans, preserving styles and URL links."
   (mapcar
    (lambda (part)
-     (let* ((kind (getf part :style))
+     (let* ((kind   (getf part :style))
             (action (getf part :action))
-            (style (case kind
-                     ((:code :lisp-prompt) (text-style ':code))
-                     ((:strong :brand :user) (text-style ':small :face ':serif-bold))
-                     (:dim (text-style ':meta))
-                     (:success (text-style ':small :color *green*))
-                     (t (text-style ':small)))))
+            (style  (case kind
+                      ((:code :lisp-prompt)
+                       (text-style ':code))
+                      ((:strong :brand :user)
+                       (text-style ':small :face ':serif-bold))
+                      (:dim
+                       (text-style ':meta))
+                      (:success
+                       (text-style ':small :color *green*))
+                      (t
+                       (text-style ':small)))))
        (make-span (getf part :text) style
                   :link (when (eq (first action) ':open-url) (second action)))))
    body))
@@ -159,12 +164,12 @@
       (when (plusp index)
         (list (make-instance 'button-block
                              :identifier ':lesson-previous :label "Previous lesson"
-                             :action (lambda () (command-view--lesson workbench pages (1- index)))
+                             :action        (lambda () (command-view--lesson workbench pages (1- index)))
                              :margin-bottom 8)))
       (when (< (1+ index) (length pages))
         (list (make-instance 'button-block
                              :identifier ':lesson-next :label "Next lesson"
-                             :action (lambda () (command-view--lesson workbench pages (1+ index)))
+                             :action        (lambda () (command-view--lesson workbench pages (1+ index)))
                              :margin-bottom 8)))
       (list (make-instance 'button-block
                            :identifier ':lesson-picker :label "Choose a lesson"
@@ -176,9 +181,9 @@
   "Pick a lesson from PAGES without changing completion records or exercise state."
   (workbench-pick workbench
                   (loop for page in pages for index from 0
-                        collect (make-choice :label (getf page :title)
+                        collect (make-choice :label  (getf page :title)
                                              :detail (format nil "Lesson ~D" (1+ index))
-                                             :value index))
+                                             :value  index))
                   (lambda (index) (command-view--lesson workbench pages index))
                   :title "Onboarding")
   nil)
@@ -195,8 +200,8 @@
 (-> workbench-run-client-command (workbench string) boolean)
 (defun workbench-run-client-command (workbench text)
   "Handle literal client interactions in TEXT. Return NIL for server commands."
-  (let* ((form (command-view--read-form text))
-         (name (and form (string-downcase (symbol-name (first form)))))
+  (let* ((form      (command-view--read-form text))
+         (name      (and form (string-downcase (symbol-name (first form)))))
          (arguments (rest form)))
     (cond
       ((and (equal name "onboard") (null arguments))

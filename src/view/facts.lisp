@@ -69,8 +69,10 @@
                        (list (facts--link workbench (getf tree :claim) :label (or (getf tree :text) (getf tree :claim)))))
                      (list (panel--line (format nil "~(~A~) · ~(~A~)" (getf tree :status) (getf tree :applicability))))
                      (cond
-                       ((getf tree :repeated) (panel--empty "Shown above."))
-                       ((getf tree :more) (panel--empty "Open the premise to continue."))
+                       ((getf tree :repeated)
+                        (panel--empty "Shown above."))
+                       ((getf tree :more)
+                        (panel--empty "Open the premise to continue."))
                        (t
                         (append
                          (loop for support in (getf tree :supports)
@@ -154,7 +156,8 @@
 (defun facts--show-result (workbench result)
   "Show a resolved fact, an ambiguity picker or a missing-fact panel."
   (case (getf result :status)
-    (:found (workbench-show-panel workbench "Fact" (facts--detail workbench (getf result :fact))))
+    (:found
+     (workbench-show-panel workbench "Fact" (facts--detail workbench (getf result :fact))))
     (:ambiguous
      (workbench-pick workbench
                      (loop for item in (getf result :items)
@@ -172,7 +175,7 @@
   (let ((session (workbench-session workbench)))
     (if session
         (panel--show-read workbench "Fact" :read (lambda () (session-fact session reference))
-                          :show (lambda (result) (facts--show-result workbench result)))
+                          :show                  (lambda (result) (facts--show-result workbench result)))
         (workbench-show-panel workbench "Fact" (panel--empty "Open a channel to inspect its facts."))))
   nil)
 
@@ -187,6 +190,7 @@
            (if (or (string-equal name "facts") (null arguments))
                (facts-show workbench :query (or (first arguments) ""))
                (facts-show-fact workbench (first arguments))))
-          (t (setf (workbench-notice workbench) (format nil "use (~(~A~)) or (~(~A~) \"~A\")" name name
-                                                                      (if (string-equal name "facts") "QUERY" "ID"))))))
+          (t
+           (setf (workbench-notice workbench) (format nil "use (~(~A~)) or (~(~A~) \"~A\")" name name
+                                                                    (if (string-equal name "facts") "QUERY" "ID"))))))
       t)))
