@@ -8,6 +8,14 @@
 (defparameter *sidebar-row-height* 30
   "The height of one channel row.")
 
+(defparameter *sidebar-channel-height* 50
+  "The height of a channel row with separate name and title lines.")
+
+(-> sidebar--row-height (list) integer)
+(defun sidebar--row-height (entry)
+  "Return the height of ENTRY in the channel tree."
+  (if (eq (getf entry :kind) ':channel) *sidebar-channel-height* *sidebar-row-height*))
+
 (defparameter *sidebar-docked-minimum* 980
   "The minimum width of a window that has the channel list beside the conversation.")
 
@@ -22,10 +30,9 @@
 
 (-> sidebar--indent (list) integer)
 (defun sidebar--indent (entry)
-  "Return the indentation of the row of ENTRY if the entry is below home, or zero."
-  (if (plusp (or (getf entry :indent) 0))
-      *sidebar-home-indent*
-      0))
+  "Return the tree indentation of ENTRY in pixels."
+  (+ (if (plusp (or (getf entry :indent) 0)) *sidebar-home-indent* 0)
+     (if (eq (getf entry :kind) ':channel) (* 16 (1+ (or (getf entry :depth) 0))) 0)))
 
 (-> sidebar-entries (workbench) list)
 (defun sidebar-entries (workbench)
@@ -153,42 +160,39 @@ Channels in open and closed groups are searched."
          (current-p  (or (getf entry :current-p)
                          (equal identifier (workbench-channel workbench))))
          (hot-p      (stage-hot-p stage region))
-         (indent     (+ 14 (sidebar--indent entry) (* 16 (or (getf entry :depth) 0))))
-         (height     *sidebar-row-height*)
+         (indent     (+ 26 (sidebar--indent entry)))
+         (height     *sidebar-channel-height*)
          (unread     (or (getf entry :unread) 0))
          (mentions   (or (getf entry :mentions) 0))
          (pending    (or (getf entry :pending) 0)))
     (flet ((content ()
-             (let ((mark-y (+ y (floor (- height 12) 2)))
+             (let ((mark-y (+ y 8))
                    (right  (- (+ x width) 10)))
                 (when (getf entry :children-p)
                   (paint-mark (if (getf entry :open-p) ':open ':closed)
-                              (+ x indent -14) (+ y (floor (- height 10) 2)) :size 10))
+                              (+ x indent -14) (+ y 9) :size 10))
                (paint-channel-state entry (+ x indent) mark-y)
                (when (plusp mentions)
-                 (decf right (+ 6 (paint-badge (format nil "@~D" mentions) :right right :y y :height height))))
+                 (decf right (+ 6 (paint-badge (format nil "@~D" mentions) :right right :y (+ y 3) :height 21))))
                (when (plusp unread)
-                 (decf right (+ 6 (paint-badge (princ-to-string unread) :right right :y y :height height))))
+                 (decf right (+ 6 (paint-badge (princ-to-string unread) :right right :y (+ y 3) :height 21))))
                (when (plusp pending)
                  (let ((text (format nil "~D waiting" pending)))
                    (paint-text-in text (text-style ':meta)
                                   :x      (- right (text-width text (text-style ':meta)))
-                                  :y      y
+                                  :y      (+ y 3)
                                   :width  (text-width text (text-style ':meta))
-                                  :height height)
+                                  :height 21)
                    (decf right (+ 8 (text-width text (text-style ':meta))))))
                (multiple-value-bind (name title) (sidebar--channel-label entry)
-                 (let* ((text-x (+ x indent 20))
-                        (bold   (text-style ':small :face ':serif-bold))
-                        (plain  (text-style ':small))
-                        (fitted (text-fit name bold (max 0 (- right text-x))))
-                        (end    (paint-text fitted text-x (+ y (floor (- height (text-style-line-height bold)) 2)
-                                                           (text-baseline bold))
-                                            :style bold)))
-                   (when (and title (> (- right end) 40))
-                     (paint-text (text-fit title plain (- right end 10)) (+ end 10) (+ y (floor (- height (text-style-line-height plain)) 2)
-                                                                                     (text-baseline plain))
-                                 :style plain)))))))
+                 (let ((text-x (+ x indent 20))
+                       (bold   (text-style ':small :face ':serif-bold))
+                       (plain  (text-style ':small)))
+                   (paint-text-in (text-fit name bold (max 0 (- right text-x))) bold
+                                  :x text-x :y (+ y 3) :width (max 0 (- right text-x)) :height 21)
+                   (when title
+                     (paint-text-in (text-fit title plain (max 0 (- (+ x width) text-x 10))) plain
+                                    :x text-x :y (+ y 25) :width (max 0 (- (+ x width) text-x 10)) :height 21)))))))
       (if (or current-p hot-p)
           (with-inversion (x y width height)
             (content))
@@ -309,7 +313,7 @@ Channels in open and closed groups are searched."
                                (window-focus-composer workbench))
                   :tooltip   (format nil "Create a new channel in ~A (Ctrl+N)"
                                      (short-directory (workbench-directory workbench))))
-    (paint-button stage ':delete-channel "Delete…"
+    (paint-button stage ':delete-channel "Delete"
                   :x         (+ x 14 new-w 8)
                   :y         (+ y 10)
                   :width     delete-w
@@ -331,7 +335,7 @@ the rows, and the buttons for a new channel and for deleting the shown channel."
          (top         (+ y *sidebar-list-top*))
          (bottom      (- (+ y height) *sidebar-footer-height*))
          (list-height (max 0 (- bottom top)))
-         (content     (* *sidebar-row-height* (length entries)))
+         (content     (reduce #'+ entries :key #'sidebar--row-height :initial-value 0))
          (scroll      (max 0 (min (workbench-sidebar-scroll workbench) (max 0 (- content list-height))))))
     (setf (workbench-sidebar-scroll workbench) scroll)
     (paint-fill x y :width width :height height :color *paper*)
@@ -367,8 +371,9 @@ the rows, and the buttons for a new channel and for deleting the shown channel."
                                             (* vertical *sidebar-row-height*))))))
     (with-clip (x top width list-height)
       (loop for entry in entries
-            for row-y from (- top scroll) by *sidebar-row-height*
-            do (when (and (< row-y bottom) (> (+ row-y *sidebar-row-height*) top))
+            for row-y = (- top scroll) then (+ row-y row-height)
+            for row-height = (sidebar--row-height entry)
+            do (when (and (< row-y bottom) (> (+ row-y row-height) top))
                  (ecase (getf entry :kind)
                    (:inbox
                     (sidebar--paint-home workbench stage entry :x x :y row-y :width width))

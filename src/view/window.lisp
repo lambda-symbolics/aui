@@ -33,6 +33,12 @@
   (workbench-redraw workbench)
   share)
 
+(-> window-sidebar-width (workbench integer) integer)
+(defun window-sidebar-width (workbench width)
+  "Return the preferred sidebar width, limited to leave room in a window of WIDTH."
+  (let ((preferred (or (workbench-sidebar-width workbench) (preference ':sidebar-width))))
+    (max 260 (min (- width 520) (if (integerp preferred) preferred *sidebar-width*)))))
+
 (-> window--layout (workbench integer integer) list)
 (defun window--layout (workbench width height)
   "Return the layout of a window of the size WIDTH by HEIGHT, as a property list of boxes (X Y WIDTH HEIGHT).
@@ -49,7 +55,7 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
   (let* ((roomy-p    (>= width *sidebar-docked-minimum*))
          (docked-p   (and roomy-p (workbench-sidebar-shown-p workbench)))
          (drawer-p   (and (not roomy-p) (workbench-drawer-open-p workbench)))
-         (side-width (if docked-p *sidebar-width* 0))
+         (side-width (if docked-p (window-sidebar-width workbench width) 0))
          (main-x     side-width)
          (main-width (- width side-width))
          (side-p     (>= main-width (+ *console-minimum-reading* *console-minimum-width* 60)))
@@ -88,7 +94,7 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
           :side-p     side-p
           :sidebar    (if drawer-p
                           (list 0 0 width height)
-                          (list 0 0 *sidebar-width* height))
+                          (list 0 0 side-width height))
           :header     (if side-p
                           (list console-x 0 console-w *header-height*)
                           (list main-x 0 main-width *header-height*))
@@ -153,7 +159,7 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
                                   (stage-pressed-p stage ':console-edge))
                               2
                               3))
-    (let* ((main-x     (if (getf layout :docked-p) *sidebar-width* 0))
+    (let* ((main-x     (if (getf layout :docked-p) (third (getf layout :sidebar)) 0))
            (main-width (- (stage-width stage) main-x)))
       (stage-region stage ':console-edge
                     :x      (- x 3)
@@ -168,6 +174,27 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
                                 (setf (preference ':console-share)
                                       (float (workbench-console-share workbench)))))
                     :cursor ':west-east)))
+  nil)
+
+(-> window--paint-sidebar-edge (workbench stage list) null)
+(defun window--paint-sidebar-edge (workbench stage layout)
+  "Draw the draggable sidebar divider and save the width after a drag."
+  (destructuring-bind (x y width height) (getf layout :sidebar)
+    (let ((edge (+ x width)))
+      (paint-dither (- edge 3) y :width 3 :height height
+                    :step (if (or (stage-hot-p stage ':sidebar-edge)
+                                  (stage-pressed-p stage ':sidebar-edge)) 2 3))
+      (stage-region stage ':sidebar-edge
+                    :x (- edge 5) :y y :width 10 :height height
+                    :drag (lambda (phase drag-x drag-y)
+                            (declare (ignore drag-y))
+                            (setf (workbench-sidebar-width workbench)
+                                  (max 260 (min (- (stage-width stage) 520) drag-x)))
+                            (window-arrange workbench)
+                            (workbench-redraw workbench)
+                            (when (eq phase ':end)
+                              (setf (preference ':sidebar-width) (workbench-sidebar-width workbench))))
+                    :cursor ':west-east :tooltip "Drag to resize the channel list")))
   nil)
 
 (-> window--paint-draft (workbench list) null)
@@ -219,6 +246,8 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
                            :tooltip "Show the channels (Ctrl+S)")))
          (when side-p
            (window--paint-console-edge workbench stage layout))
+         (when (getf layout :docked-p)
+           (window--paint-sidebar-edge workbench stage layout))
          (destructuring-bind (x y width height) (box :header)
            (declare (ignore height))
            (header-paint workbench stage :x x :y y :width width

@@ -171,6 +171,11 @@
     :accessor      workbench-drawer-open-p
     :type          boolean
     :documentation "True if the channel list is open as a drawer that fills a narrow window.")
+   (sidebar-width
+    :initform      nil
+    :accessor      workbench-sidebar-width
+    :type          (or null integer)
+    :documentation "The channel-list width dragged in this window, or NIL to use the saved preference.")
    (sidebar-scroll
     :initform      0
     :accessor      workbench-sidebar-scroll
