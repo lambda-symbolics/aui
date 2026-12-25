@@ -170,7 +170,9 @@ which the accepted text replaces."
   "Handle the key EVENT for the list of completions. Return T if the key was used."
   (let* ((candidates (completion-current workbench))
          (count      (length candidates)))
-    (when candidates
+    (when (and candidates
+               (not (and (member (key-event-key event) '(:enter :keypad-enter))
+                         (or (key-event-shift-p event) (key-event-alt-p event)))))
       (case (key-event-key event)
         (:down
          (setf (workbench-completion-index workbench)
@@ -182,7 +184,7 @@ which the accepted text replaces."
                (mod (1- (workbench-completion-index workbench)) count))
          (workbench-redraw workbench)
          t)
-        (:tab
+        ((:tab :enter :keypad-enter)
          (completion-accept workbench
                             (nth (min (workbench-completion-index workbench) (1- count)) candidates))
          t)
