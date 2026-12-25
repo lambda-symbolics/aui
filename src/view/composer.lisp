@@ -94,9 +94,9 @@ A step past the newest text empties the composer."
 
 (-> composer-text-height (workbench integer) integer)
 (defun composer-text-height (workbench width)
-  "Return the height of the text in the composer at WIDTH. The height is between one line and the largest number of lines."
+  "Return the height of the text and caret in the composer at WIDTH, including an empty final line."
   (let* ((text      (composer-text workbench))
-         (paragraph (make-paragraph (list (make-span text nil)) :style (text-style ':body)))
+         (paragraph (make-paragraph (list (make-span text nil) (make-span "|" nil)) :style (text-style ':body)))
          (height    (paragraph-layout paragraph (max 40 (- width 8)))))
     (max *composer-line-height*
          (min (* *composer-maximum-lines* *composer-line-height*) height))))
