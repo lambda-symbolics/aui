@@ -434,9 +434,15 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
   (let* ((key     (key-event-key event))
          (empty-p (zerop (length (string-trim '(#\Space #\Newline) (composer-text workbench))))))
     (cond
+      ((and (key-event-command-p event) (member key '(#\a #\c #\v #\x)))
+       (case key
+         (#\v
+          (composer-paste-image workbench))
+         (otherwise
+          nil)))
       ((completion-key workbench event)
        t)
-      ;; Handle the keys of the line editor before the shortcuts, as in the terminal.
+      ;; Handle editing keys before window shortcuts.
       ((composer-edit-key workbench event)
        t)
       ((window--shortcut workbench event)
@@ -465,10 +471,6 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
        t)
       ((and empty-p (window--approval-key workbench event))
        t)
-      ((and (key-event-command-p event) (eql key #\c)
-            (document-selected-text (workbench-document workbench)))
-       (lightfast:copy-text (document-selected-text (workbench-document workbench)))
-       t)
       (t
        ;; Draw again, because typed text can change the height of the composer.
        (workbench-redraw workbench)
@@ -480,6 +482,9 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
   (cond
     ((workbench-overlay workbench)
      (overlay-key workbench event))
+    ((and (key-event-command-p event) (eql (key-event-key event) #\v) (composer-paste-image workbench))
+     (window-focus-composer workbench)
+     t)
     ((window--shortcut workbench event)
      t)
     ((eq (key-event-key event) ':escape)

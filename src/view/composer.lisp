@@ -223,6 +223,35 @@ follows in the meta ink. A command that needs the terminal says so in amber."
       (workbench-redraw workbench)))
   nil)
 
+(-> composer-paste-image (workbench) boolean)
+(defun composer-paste-image (workbench)
+  "Attach a clipboard image to the current draft. Return T if an image was requested."
+  (let ((requested nil)
+        (channel   (workbench--draft-channel workbench))
+        (directory (uiop:xdg-cache-home "aui" "clipboard/")))
+    (ensure-directories-exist directory)
+    (uiop:with-temporary-file (:pathname path :directory directory :prefix "clipboard-" :type "png" :keep requested)
+      (setf requested
+            (lightfast:paste-image
+             path
+             (lambda (saved)
+               (with-stage-guard ("Pasting an image")
+                 (cond
+                   (saved
+                    (let ((image (uiop:native-namestring saved)))
+                      (if (equal channel (workbench--draft-channel workbench))
+                          (setf (workbench-attachments workbench)
+                                (append (workbench-attachments workbench) (list image)))
+                          (let ((draft (or (gethash channel (workbench--drafts workbench)) (list "" nil 0))))
+                            (setf (second draft) (append (second draft) (list image))
+                                  (gethash channel (workbench--drafts workbench)) draft))))
+                    (window-arrange workbench)
+                    (workbench-redraw workbench))
+                   (t
+                    (when (probe-file path)
+                      (delete-file path))
+                    (setf (workbench-notice workbench) "could not paste the clipboard image"))))))))))
+
 (-> composer--offered-models (workbench) list)
 (defun composer--offered-models (workbench)
   "Return the models of the providers that the person has signed in to. Return all models if the person has not signed in to any provider."
@@ -448,7 +477,7 @@ the editor replaces, takes no step."
 
 (-> composer-edit-key (workbench key-event) boolean)
 (defun composer-edit-key (workbench event)
-  "Handle the key EVENT in the composer as the line editor of Autolith does. Return T if the key was used.
+  "Handle brace pairing and additional editing keys in the composer. Return T if the key was used.
 
 A typed brace pairs with its close brace or steps over a brace that is already
 under the caret, and backspace removes an empty pair, as the line editor of the
@@ -509,9 +538,6 @@ left unused, so that it can open the list of commands."
         t)
        ((and control-p (eql key #\k) (< caret line-end))
         (composer--delete workbench caret line-end)
-        t)
-       ((and control-p (eql key #\a))
-        (composer--move workbench line)
         t)
        ((and control-p (eql key #\e))
         (composer--move workbench line-end)
