@@ -179,6 +179,74 @@ The estimated height of an entry is equal to the real height."
       ;; The same entry is at the top of the view as before.
       (fiveam:is (= (item-top (aref items 500)) (document-scroll document))))))
 
+(defclass growing-block (test-block)
+  ((extent
+    :initarg       :extent
+    :accessor      growing-block-extent
+    :type          integer
+    :documentation "The height of the block at any width."))
+  (:documentation "A block without text that has a given height."))
+
+(defmethod block-layout ((block growing-block) width)
+  "Return the given height of BLOCK."
+  (declare (ignore width))
+  (growing-block-extent block))
+
+(defclass growing-entry (test-entry)
+  ((extent
+    :initarg       :extent
+    :accessor      growing-entry-extent
+    :type          integer
+    :documentation "The current height of the entry."))
+  (:documentation "An entry that gets taller or shorter while the agent works."))
+
+(defmethod entry-blocks ((entry growing-entry) toggle)
+  "Return a list of one block with the current height of ENTRY."
+  (declare (ignore toggle))
+  (list (make-instance 'growing-block :extent (growing-entry-extent entry))))
+
+(fiveam:test an-entry-that-grows-does-not-move-the-part-that-is-read
+  (let* ((document   (test-document 10))
+         (transcript (document-transcript document))
+         (entry      (make-instance 'growing-entry :extent 2000)))
+    (transcript-append transcript entry)
+    (document-sync document 400)
+    (setf (document-following-p document) nil
+          (document-scroll document)      1500)
+    (document--bring-near document)
+    (flet ((resize (extent)
+             (setf (growing-entry-extent entry) extent)
+             (transcript-touch transcript entry)
+             (document-sync document 400)
+             (document--bring-near document)
+             (document-scroll document)))
+      ;; The entry starts at 1000, above the top of the view.
+      (fiveam:is (= 1000 (item-top (aref (document--items document) 10))))
+      (let ((start (setf (document-scroll document) 1500)))
+        (fiveam:is (= start (resize 2100)))
+        (fiveam:is (= start (resize 2050)))
+        (fiveam:is (= start (resize 5000)))
+        ;; If the part in view is gone, show the end of the entry.
+        (fiveam:is (= 1200 (resize 200)))))))
+
+(fiveam:test an-entry-above-the-view-that-grows-moves-the-view
+  (let* ((transcript (make-transcript))
+         (document   (make-document transcript))
+         (entry      (make-instance 'growing-entry :extent 100)))
+    (transcript-append transcript entry)
+    (dotimes (index 10)
+      (transcript-append transcript (make-instance 'test-entry)))
+    (setf (document--viewport document)   (list 0 0 400 400)
+          (document-following-p document) nil)
+    (document-sync document 400)
+    (document--bring-near document)
+    (setf (document-scroll document)   300
+          (growing-entry-extent entry) 250)
+    (transcript-touch transcript entry)
+    (document-sync document 400)
+    (document--bring-near document)
+    (fiveam:is (= 450 (document-scroll document)))))
+
 (fiveam:test prose-input-is-not-a-file-addition
   (let* ((entry  (make-instance 'tool-entry :name "papercut.report" :status ':completed
                                 :arguments '(("content" . "Clicking Retry closed the window.") ("tags" "UI" "Linux"))

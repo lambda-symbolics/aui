@@ -246,7 +246,8 @@ as an earlier page of history, the scroll is adjusted so that the same entries a
   "Lay out the items that are in the view or near it and are not current. Release the blocks of items far from the view.
 
 Returns T if any item was laid out. If an item above the view changes height, the
-scroll is adjusted by the same amount."
+scroll is adjusted by the same amount. If an entry that crosses the top of the view
+grows, the scroll stays, because new text is added at the end of the entry."
   (let* ((items  (document--items document))
          (height (fourth (document--viewport document)))
          (first  (or (document--item-at document (max 0 (- (document-scroll document) height))) 0))
@@ -259,13 +260,20 @@ scroll is adjusted by the same amount."
           while (< top (+ (document-scroll document) (* 2 height)))
           do (setf last index)
              (unless (document--current-p document item)
-               (let ((before (item-height item)))
+               (let ((before    (item-height item))
+                     (updated-p (not (member (item-revision item) (list -1 (entry-revision (item-entry item)))))))
                  (document--lay-item document item)
                  (setf laid-p t)
-                 (let ((grown (- (item-height item) before)))
+                 (let* ((scroll (document-scroll document))
+                        (grown  (- (item-height item) before)))
                    (incf shift grown)
-                   (when (< top (document-scroll document))
-                     (incf (document-scroll document) grown))))))
+                   (cond
+                     ((>= top scroll))
+                     ((and updated-p (> (+ top before) scroll))
+                      ;; The view starts inside the entry. Only move it if that part of the entry is gone.
+                      (setf (document-scroll document) (min scroll (+ top (item-height item)))))
+                     (t
+                      (incf (document-scroll document) grown)))))))
     (unless (zerop shift)
       (document--place-items document))
     (loop for item across items
