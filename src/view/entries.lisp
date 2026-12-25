@@ -139,7 +139,7 @@ The text is Markdown, and the line breaks in it are kept."
                                                           (list (make-span (if recipient
                                                                                (format nil " to ~A" recipient)
                                                                                (format nil " (~A)" (channel-display-name origin)))
-                                                                           (text-style ':meta :color *blue*)
+                                                                           (text-style ':label :color *blue*)
                                                                            :link (when opener (lambda () (funcall opener channel))))))
                                                         (let ((count (+ (length (user-entry-images entry))
                                                                         (length (user-entry-image-attachments entry)))))

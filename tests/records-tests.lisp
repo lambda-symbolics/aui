@@ -582,7 +582,8 @@ The sequence number of the record is SEQUENCE, and the wire JSON is WIRE-JSON."
                                                     :text      "message body")))))
         do (if (typep entry 'user-entry)
                (progn
-                 (fiveam:is (equal origin (user-entry-origin entry)))
+                 (fiveam:is (equal "source" (user-entry-origin entry)))
+                 (fiveam:is (equal "target" (user-entry-recipient entry)))
                  (fiveam:is (equal "message body" (user-entry-text entry))))
                (progn
                  (fiveam:is (equal origin (notice-entry-channel entry)))

@@ -501,8 +501,6 @@
                                   (paint-text fitted cursor baseline :style span-style))
                                 (paint-text fitted cursor baseline :style span-style))
                             (when link
-                              (unless link-hot-p
-                                (paint-dither cursor y :width (- end cursor) :height line-h :step 2 :color (ground-color)))
                               (when stage
                                 (stage-region stage identifier
                                               :x cursor :y y :width (- end cursor) :height line-h
