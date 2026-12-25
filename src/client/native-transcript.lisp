@@ -248,11 +248,50 @@
                  :tone                               (native-transcript--notice-tone data)
                  properties)))))))
 
+(-> native-transcript--permission-entry (list (or null list)) (or null entry))
+(defun native-transcript--permission-entry (record call-record)
+  "Return the permission notice RECORD with its exact invocation and scoped call identity."
+  (let* ((data      (copy-list (getf record :data)))
+         (call      (getf data :call-id))
+         (tool      (when call-record (native-transcript--tool call-record)))
+         (name      (when tool (tool-entry-name tool)))
+         (arguments (when tool (tool-entry-arguments tool)))
+         (argument  (or (assoc "command" arguments :test #'equal) (first arguments)))
+         (summary   (when argument
+                      (let* ((*print-length* 4)
+                             (*print-level*  2)
+                             (*print-circle* t)
+                             (value          (rest argument))
+                             (text           (if (stringp value) value (princ-to-string value)))
+                             (preview        (subseq text 0 (min 240 (length text)))))
+                        (setf preview (map 'string (lambda (character)
+                                                     (if (find character '(#\Newline #\Return #\Tab)) #\Space character))
+                                           preview))
+                        (if (> (length text) 240) (concatenate 'string preview "...") preview))))
+         (identity  (if call (format nil "call ~A" (native-transcript--identifier call)) "tool call unavailable"))
+         (context   (list ':paragraph
+                          (append (when name (list (list :kind ':tool :text name) " "))
+                                  (when summary (list (list :kind ':snippet :text summary) " "))
+                                  (list (list :kind ':identifier :text identity)))))
+         (copy      (copy-list record)))
+    (setf (getf data :format) ':document
+          (getf data :blocks) (cons context (or (getf data :blocks)
+                                               (list (list ':paragraph (native-transcript--text record)))))
+          (getf copy :data) data)
+    (native-transcript--entry copy)))
+
 (-> native-transcript-entries (list) list)
 (defun native-transcript-entries (records)
   "Make transcript entries in the order of RECORDS. Put each tool result under the matching call."
-  (let ((calls (make-hash-table :test #'equal))
-        (jobs  (make-hash-table :test #'equal)))
+  (let ((calls        (make-hash-table :test #'equal))
+        (jobs         (make-hash-table :test #'equal))
+        (call-records (make-hash-table :test #'equal)))
+    (dolist (record records)
+      (let* ((data (getf record :data))
+             (call (getf data :call-id)))
+        (when (and call (member (getf record :kind) '(:tool-call :tool-result))
+                   (or (eq (getf record :kind) ':tool-call) (null (gethash call call-records))))
+          (setf (gethash call call-records) record))))
     (loop for record in records
           for data = (getf record :data)
           for call = (getf data :call-id)
@@ -274,9 +313,13 @@
                            (native-transcript--result tool record status)
                            (unless prior tool)))
                         (:notice
-                         (if (equal (getf data :name) "job-completion")
-                             (native-transcript--completion record jobs)
-                             (native-transcript--entry record)))
+                         (cond
+                           ((eq (getf data :subject) ':permission-decision)
+                            (native-transcript--permission-entry record (gethash call call-records)))
+                           ((equal (getf data :name) "job-completion")
+                            (native-transcript--completion record jobs))
+                           (t
+                            (native-transcript--entry record))))
                         (otherwise
                          (native-transcript--entry record)))
           when entry collect entry into entries
