@@ -234,6 +234,47 @@ of a thing. Empty tabs contain a short note."
 
 ;;;; -- Output --
 
+(defclass protected-folder-row (flow-block)
+  ((directory
+    :initarg       :directory
+    :reader        protected-folder-row-directory
+    :type          string
+    :documentation "The protected folder path.")
+   (paragraph
+    :initarg       :paragraph
+    :reader        protected-folder-row-paragraph
+    :type          paragraph
+    :documentation "The selectable path text.")
+   (remove-action
+    :initarg       :remove-action
+    :reader        protected-folder-row-remove-action
+    :type          function
+    :documentation "The function called to remove the folder."))
+  (:documentation "A compact path row with a removal cross at the right edge."))
+
+(defmethod block-layout ((block protected-folder-row) width)
+  "Return the height of the path and the removal control."
+  (max 26 (+ 4 (paragraph-layout (protected-folder-row-paragraph block) (max 1 (- width 34))))))
+
+(defmethod block-leaves ((block protected-folder-row))
+  "Return the selectable path at the left of the row."
+  (list (list (protected-folder-row-paragraph block) 0 2)))
+
+(defmethod block-paint ((block protected-folder-row) x y)
+  "Draw the path and a removal cross at the right edge."
+  (block--paint-paragraph (protected-folder-row-paragraph block) x (+ y 2))
+  (let* ((stage      *paint-stage*)
+         (identifier (list ':remove-protected-folder (protected-folder-row-directory block)))
+         (right      (- (+ x (block-width block)) 24)))
+    (flet ((cross () (paint-mark ':cross (+ right 6) (+ y 6) :size 12)))
+      (if (and stage (stage-hot-p stage identifier))
+          (with-inversion (right y 24 24) (cross))
+          (cross)))
+    (when stage
+      (stage-region stage identifier :x right :y y :width 24 :height 24
+                    :action  (protected-folder-row-remove-action block)
+                    :tooltip "Remove folder"))))
+
 (-> panel-show-protected-folders (workbench &key (:changed-p boolean) (:report (or null string))) null)
 (defun panel-show-protected-folders (workbench &key changed-p report)
   "Show the folders managed from AUI and controls to add or remove them."
@@ -268,12 +309,12 @@ of a thing. Empty tabs contain a short note."
                    (if folders
                        (loop for folder in folders
                              collect (let ((directory folder))
-                                       (panel--card
-                                        (list (panel--line directory :style (text-style ':small))
-                                              (make-instance 'button-block
-                                                             :identifier (list ':remove-protected-folder directory)
-                                                             :label      "Remove"
-                                                             :action     (lambda () (change directory :remove-p t)))))))
+                                        (make-instance 'protected-folder-row
+                                                       :directory     directory
+                                                       :paragraph     (make-paragraph (list (make-span directory nil))
+                                                                                      :style (text-style ':small)
+                                                                                      :wrap  ':anywhere)
+                                                       :remove-action (lambda () (change directory :remove-p t)))))
                        (panel--empty "No folders added."))))
               (error (condition)
                 (panel--empty (condition-report condition))))
