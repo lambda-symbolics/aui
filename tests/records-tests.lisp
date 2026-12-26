@@ -297,6 +297,40 @@ The sequence number of the record is SEQUENCE, and the wire JSON is WIRE-JSON."
       (setf (tool-entry-output read) (concatenate 'string (substitute #\z #\w header) body))
       (fiveam:is (unavailable)))))
 
+(fiveam:test native-edits-use-recorded-lines-and-resolved-coordinates
+  "Test that an edit diff uses the recorded lines without an earlier file read."
+  (let* ((arguments (autolith::json-object
+                     "uri" "workspace:sample" "base-revision" "R1"
+                     "operations" (vector (autolith::json-object "op" "delete-lines" "start-line" 6 "end-line" 6)
+                                          (autolith::json-object "op" "replace-lines" "start-line" 3 "end-line" 5 "content" "new")
+                                          (autolith::json-object "op" "insert-after" "line" 1 "content" "intro"))))
+         (records   (list (list :id "call" :kind ':tool-call
+                                :data (list :call-id "edit" :name "resource.edit" :arguments arguments
+                                            :edited-lines '((:start 6 :lines ("last") :added-start nil)
+                                                            (:start 4 :lines ("old" "") :added-start 5)
+                                                            (:start 1 :lines nil :added-start 2))))
+                          (list :id "result" :kind ':tool-result
+                                :data (list :call-id "edit" :name "resource.edit" :status ':ok
+                                            :text (format nil "Applied edits.~%URI: workspace:sample~%Revision: R2~%")))))
+         (entry     (first (native-transcript-entries records))))
+    (fiveam:is (equal (format nil "--- workspace:sample~%+++ workspace:sample~%@@ -1,0 +2,1 @@~%+intro~%@@ -4,2 +5,1 @@~%-old~%-~%+new~%@@ -6,1 +5,0 @@~%-last~%")
+                      (tool-entry-patch entry)))))
+
+(fiveam:test native-edits-handle-empty-files-and-empty-replacements
+  "Test the zero-line coordinates of an empty file and a replacement with no added lines."
+  (loop for (kind content preimage hunk) in
+          `(("replace-empty" "new" (:start 0 :lines nil :added-start 1) ,(format nil "@@ -0,0 +1,1 @@~%+new~%"))
+            ("replace-lines" "" (:start 1 :lines ("old") :added-start nil) ,(format nil "@@ -1,1 +0,0 @@~%-old~%")))
+        for arguments = (autolith::json-object "operations" (vector (autolith::json-object "op" kind "content" content)))
+        for entry = (first (native-transcript-entries
+                            (list (list :id "call" :kind ':tool-call
+                                        :data (list :call-id "edit" :name "resource.edit" :arguments arguments :edited-lines (list preimage)))
+                                  (list :id "result" :kind ':tool-result
+                                        :data (list :call-id "edit" :status ':ok
+                                                    :text (format nil "Applied edit.~%URI: workspace:sample~%Revision: R2~%"))))))
+        do (fiveam:is (equal (concatenate 'string (format nil "--- workspace:sample~%+++ workspace:sample~%") hunk)
+                             (tool-entry-patch entry)))))
+
 
 (fiveam:test native-evaluation-parts-retain-their-format-and-outcome
   "Test that evaluation output, values and terminal outcomes produce visible entries."

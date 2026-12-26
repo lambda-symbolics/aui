@@ -97,11 +97,51 @@
             (dolist (line new) (format out "+~A~%" line))
             (incf delta (- plus minus)))))
 
+(-> edit-history--recorded-patch (tool-entry) (or null string))
+(defun edit-history--recorded-patch (entry)
+  "Return a patch from the replaced lines and coordinates recorded for ENTRY."
+  (let* ((operations (edit-history--field (tool-entry-arguments entry) "operations"))
+         (lines      (tool-entry-edited-lines entry))
+         (uri        (edit-history--header entry)))
+    (when (and uri lines (= (length lines) (length operations)))
+      (let ((hunks
+              (loop for operation in operations for preimage in lines
+                    for kind = (edit-history--field operation "op")
+                    for content = (edit-history--field operation "content")
+                    for start = (let ((line (getf preimage :start)))
+                                  (when (typep line '(integer 0))
+                                    (if (member kind '("insert-after" "replace-empty") :test #'equal) (1+ line) line)))
+                    for old = (getf preimage :lines)
+                    for added-start = (getf preimage :added-start)
+                    for new = (unless (equal kind "delete-lines")
+                                (when (stringp content)
+                                  (coerce (autolith::text--split-lines content) 'list)))
+                    unless (and (typep start '(integer 1)) (every #'stringp old)
+                                (member kind '("replace-lines" "delete-lines" "insert-before" "insert-after" "replace-empty")
+                                        :test #'equal)
+                                (or (equal kind "delete-lines")
+                                    (and (stringp content) (or (null new) (typep added-start '(integer 1))))))
+                      do (return-from edit-history--recorded-patch nil)
+                    collect (list start old new added-start))))
+        (with-output-to-string (out)
+          (format out "--- ~A~%+++ ~A~%" uri uri)
+          (loop with delta = 0
+                for (start old new added-start) in (stable-sort hunks #'< :key #'first)
+                do (format out "@@ -~D,~D +~D,~D @@~%"
+                           (if old start (1- start)) (length old)
+                           (if new added-start (+ delta (1- start))) (length new))
+                   (dolist (line old) (format out "-~A~%" line))
+                   (dolist (line new) (format out "+~A~%" line))
+                   (incf delta (- (length new) (length old)))))))))
+
 (-> edit-history--reconstruct (entry vector integer) (or null string))
 (defun edit-history--reconstruct (entry entries position)
-  "Try the preceding 128 transcript entries for an exact base of this completed edit."
+  "Return the recorded patch of ENTRY or reconstruct it from preceding file reads."
   (when (and (typep entry 'tool-entry) (equal (tool-entry-name entry) "resource.edit")
              (eq (tool-entry-status entry) ':completed) (not (tool-entry-patch entry)))
+    (let ((patch (edit-history--recorded-patch entry)))
+      (when patch
+        (return-from edit-history--reconstruct (setf (tool-entry-patch entry) patch))))
     (let* ((args       (tool-entry-arguments entry))
            (base       (edit-history--field args "base-revision"))
            (operations (edit-history--field args "operations"))

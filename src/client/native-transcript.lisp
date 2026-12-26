@@ -86,7 +86,8 @@
                                     :time            (getf record :time)
                                     :call-identifier (native-transcript--identifier (getf data :call-id))
                                     :status          ':running)))
-    (setf (entry-identifier entry) (native-transcript--identifier (getf record :id)))
+    (setf (entry-identifier entry) (native-transcript--identifier (getf record :id))
+          (tool-entry-edited-lines entry) (copy-tree (getf data :edited-lines)))
     entry))
 
 (-> native-transcript--result (tool-entry list tool-status) null)
