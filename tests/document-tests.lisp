@@ -234,14 +234,18 @@ The estimated height of an entry is equal to the real height."
       (fiveam:is (equal patch (tool-entry-patch entry))))))
 
 (fiveam:test incoming-messages-open-with-full-markdown
-  "Test that a participant message opens with its code and links, then closes."
-  (let* ((text       (format nil "## Review~%~%Use **the full message** and [the notes](https://example.org).~%~%```lisp~%(+ 20 22)~%```~%~%All details are here."))
-         (entry      (make-instance 'user-entry :sender "review" :origin "channel-a" :text text))
-         (transcript (make-transcript))
-         (document   (make-document transcript)))
+  "Test that a participant message links to its sender and opens with its code and links, then closes."
+  (let* ((target                 nil)
+         (*entry-channel-opener* (lambda (identifier) (setf target identifier)))
+         (text                   (format nil "## Review~%~%Use **the full message** and [the notes](https://example.org).~%~%```lisp~%(+ 20 22)~%```~%~%All details are here."))
+         (entry                  (make-instance 'user-entry :sender "review" :origin "channel-a" :recipient "channel-b" :text text))
+         (transcript             (make-transcript))
+         (document               (make-document transcript)))
     (transcript-append transcript entry)
     (let ((closed (document--entry-blocks document entry)))
       (fiveam:is (typep (first closed) 'row-block))
+      (funcall (span-link (first (row-block-title (first closed)))))
+      (fiveam:is (equal "channel-a" target))
       (funcall (row-block-action (first closed)))
       (let* ((opened (document--entry-blocks document entry))
              (blocks (box-block-children (second opened)))

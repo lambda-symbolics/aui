@@ -199,19 +199,23 @@ The text is Markdown, and the line breaks in it are kept."
   "Return a closed message row with the sender and a preview. Open messages contain the full Markdown body."
   (let* ((recipient  (user-entry-recipient entry))
          (origin     (user-entry-origin entry))
-         (channel    (or recipient origin))
          (opener     *entry-channel-opener*)
+         (sender     (make-span (user-entry-sender entry)
+                                (if (and origin opener)
+                                    (text-style ':label-bold :color *blue*)
+                                    (text-style ':label-bold))
+                                :link (when (and origin opener)
+                                        (lambda () (funcall opener origin)))))
          (expanded-p (entry-expanded-p entry))
          (row        (make-instance 'row-block
                                     :identifier (list ':entry (entry-identifier entry))
                                     :mark       (if expanded-p ':open ':closed)
-                                    :title      (append (list (make-span (user-entry-sender entry) (text-style ':label-bold)))
-                                                        (when channel
+                                    :title      (append (list sender)
+                                                        (when (or recipient origin)
                                                           (list (make-span (if recipient
                                                                                (format nil " to ~A" recipient)
                                                                                (format nil " (~A)" (channel-display-name origin)))
-                                                                           (text-style ':label :color *blue*)
-                                                                           :link (when opener (lambda () (funcall opener channel))))))
+                                                                           (text-style ':label))))
                                                         (let ((count (+ (length (user-entry-images entry))
                                                                         (length (user-entry-image-attachments entry)))))
                                                           (when (plusp count)
