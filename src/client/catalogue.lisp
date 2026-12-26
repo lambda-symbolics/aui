@@ -174,7 +174,7 @@ The server provides display depth and durable parentage independently."
                                                   first-workspace-p
                                                   (catalogue-row-contains-current-p row))))))
                  (push (if children
-                           (list* :children-p t :open-p open-p :hidden (unless open-p (catalogue-row-nested row)) fields)
+                            (list* :children-p t :open-p open-p :nested (catalogue-row-nested row) fields)
                            fields)
                        entries)
                  (when open-p

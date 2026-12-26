@@ -223,7 +223,7 @@ Channels in open and closed groups are searched."
 
 (-> sidebar--paint-workspace (workbench stage list &key (:x integer) (:y integer) (:width integer)) null)
 (defun sidebar--paint-workspace (workbench stage entry &key x y width)
-  "Draw a workspace heading. The heading contains the open or closed mark, the name, the path and, if it is closed, the count of hidden channels."
+  "Draw a workspace heading with its fold mark, channel count, name and path."
   (let* ((key         (getf entry :key))
          (region      (list ':workspace key))
          (height      *sidebar-row-height*)
@@ -236,8 +236,8 @@ Channels in open and closed groups are searched."
     (flet ((content ()
              (paint-mark (if (getf entry :open-p) ':open ':closed) (+ left 12) (+ y (floor (- height 10) 2))
                          :size 10)
-             (when (and (not (getf entry :open-p)) (getf entry :hidden))
-               (sidebar--paint-count-badge (getf entry :hidden)
+             (when (getf entry :nested)
+               (sidebar--paint-count-badge (getf entry :nested)
                                           :right (+ left 28 count-width)
                                           :y y :height height :digits 3))
              (let* ((right (- (+ x width) 10))

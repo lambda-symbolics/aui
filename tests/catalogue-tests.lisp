@@ -28,6 +28,12 @@
     (let ((child (second (catalogue-view-channels view))))
       (fiveam:is (equal "elsewhere" (getf child :parent)))
       (fiveam:is (eq ':running (getf child :state))))
+    (dolist (open-p '(nil t))
+      (setf (gethash "workspace-a" (catalogue-view-folds view)) open-p)
+      (catalogue-project view first t)
+      (fiveam:is (= 2 (getf (find "workspace-a" (catalogue-view-entries view)
+                                :key (lambda (row) (getf row :key)) :test #'equal)
+                           :nested))))
     (let ((updated (catalogue--read
                     (lambda (request)
                       (fiveam:is (eql 1 (getf request :topology-revision)))

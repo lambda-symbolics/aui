@@ -86,7 +86,7 @@
   "Return the channel tree of the demonstration in the shape of the sidebar entries of Autolith."
   (list (list :kind ':inbox :id "home" :unread 2)
         (list :kind ':workspace :key "/home/you/lightfast/" :name "lightfast" :path "~/lightfast"
-              :indent 2 :children-p t :open-p t)
+               :indent 2 :children-p t :open-p t :nested 5)
         (list :kind ':channel :id "B2Qweni" :name "bridge-port" :title "Port the bridge to macOS" :depth 0
               :indent 2 :state ':active :current-p t :unread 0 :mentions 0)
         (list :kind ':channel :id "C4puSYz" :name "review" :title "Read the Makefile" :depth 1
@@ -98,11 +98,11 @@
         (list :kind ':channel :id "A55TkQx" :name "pointer-events" :title "Canvas pointer events" :depth 0
               :indent 2 :state ':idle :waiting-for-jobs-p t :unread 0 :mentions 1)
         (list :kind ':workspace :key "/home/you/aui/" :name "aui" :path "~/aui" :indent 2 :children-p t
-              :open-p t)
+               :open-p t :nested 1)
         (list :kind ':channel :id "g4P5Hsc" :name "window" :title "A window onto the channels" :depth 0
               :indent 2 :state ':absent :unread 0 :mentions 0)
         (list :kind ':workspace :key "/home/you/notes/" :name "notes" :path "~/notes" :indent 2
-              :children-p t :open-p nil :hidden 4)))
+               :children-p t :open-p nil :nested 4)))
 
 (-> demo--operations () list)
 (defun demo--operations ()
