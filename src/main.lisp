@@ -87,8 +87,7 @@
     (setf *preferences-pathname* (preferences-default-pathname)))
   (theme-install)
   (let* ((queue     (make-ui-queue :wakeup #'lightfast:awake))
-         (workbench (make-instance 'workbench :launch launch :world (launch-world launch) :queue queue))
-         (started   (get-internal-real-time)))
+         (workbench (make-instance 'workbench :launch launch :world (launch-world launch) :queue queue)))
     (workbench--reset-channel workbench)
     (window-build workbench)
     (main--start workbench)
@@ -130,9 +129,7 @@
          (when (stage-dirty-p (workbench-stage workbench))
            (window-arrange workbench))
          (stage-flush (workbench-stage workbench)))))
-    (workbench-close workbench)
-    (format *error-output* "~&AUI ran for ~D seconds.~%"
-            (round (- (get-internal-real-time) started) internal-time-units-per-second)))
+    (workbench-close workbench))
   nil)
 
 (defparameter *nursery-megabytes* 8
