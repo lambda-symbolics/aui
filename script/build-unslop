@@ -11,9 +11,7 @@ mkdir -p "$root/build"
 aui_build_bridge
 # Save beside the current image, then replace it only after a successful build.
 rm -f "$root/build/unslop.new"
-AUI_HEAP=1GB "$root/script/lisp" \
-  --eval '(handler-bind ((warning (function muffle-warning))) (asdf:load-system :aui/unslop))' \
-  --eval '(aui::unslop-save-image (uiop:native-namestring (merge-pathnames "build/unslop.new" (asdf:system-source-directory :aui/unslop))))' \
+AUI_HEAP=1GB "$root/script/lisp" --load "$root/script/build-unslop.lisp" \
   >"$root/build/unslop.log" 2>&1 || { tail -40 "$root/build/unslop.log" >&2; exit 1; }
 if [[ ! -x "$root/build/unslop.new" ]]; then
   tail -40 "$root/build/unslop.log" >&2

@@ -777,15 +777,6 @@ The arguments and the result are shown in the opened row. A plan update is drawn
 
 ;;;; -- Notices, Output and Markers --
 
-(-> entries--last-line (string) string)
-(defun entries--last-line (text)
-  "Return the last nonblank line of TEXT."
-  (or (find-if (lambda (line)
-                 (plusp (length (string-trim '(#\Space #\Tab) line))))
-               (markdown-lines text)
-               :from-end t)
-      ""))
-
 (-> entries--long-output-p (string) boolean)
 (defun entries--long-output-p (text)
   "Return true if TEXT needs a collapsed preview."

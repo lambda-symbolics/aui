@@ -221,16 +221,6 @@
   "Return T if FOLDER is folded in the list of files. FOLDER is a name relative to the root, with the closing slash."
   (and (member (ledger-path ledger folder) (ledger-folds ledger) :test #'string=) t))
 
-(-> ledger-folded (ledger) list)
-(defun ledger-folded (ledger)
-  "Return the folded folders inside the root of LEDGER, as names relative to the root."
-  (let ((root (ledger-root ledger)))
-    (sort (loop for path in (ledger-folds ledger)
-                when (and (> (length path) (length root))
-                          (string= root path :end2 (length root)))
-                  collect (subseq path (length root)))
-          #'string<)))
-
 (-> ledger-fold (ledger list boolean) boolean)
 (defun ledger-fold (ledger folders folded-p)
   "Record each of FOLDERS as folded in the list of files, or as unfolded if FOLDED-P is NIL. Return T if the ledger could be written. If nothing changes, nothing is written."

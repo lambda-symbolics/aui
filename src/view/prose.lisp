@@ -288,18 +288,6 @@ text of added lines are green. Highlighted code has the ink of its role."
                when more
                  collect (make-span (string #\Newline) nil)))))
 
-(-> patch-p (string) boolean)
-(defun patch-p (text)
-  "Return T if TEXT is a unified diff. A unified diff has a hunk header and added or removed lines."
-  (let ((lines (markdown-lines text)))
-    (and (some (lambda (line)
-                 (and (> (length line) 3) (string= "@@ " line :end2 3)))
-               lines)
-         (some (lambda (line)
-                 (and (plusp (length line)) (find (char line 0) "+-")))
-               lines)
-         t)))
-
 (-> patch--source-spans (list string text-style) list)
 (defun patch--source-spans (lines pathname gutter)
   "Highlight one run of added or removed lines together, without feeding the diff markers to the lexer."

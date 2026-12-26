@@ -254,9 +254,8 @@ Each row is a list of the kind, the label and the depth of the row."
         (desk-open-file desk "src/view/sub/v.lisp")
         (fiveam:is (not (desk-folded-p desk "src/")))
         (fiveam:is (not (desk-folded-p desk "src/view/sub/")))
-        (fiveam:is (null (ledger-folded (ledger-open directory))))
         (desk-toggle-folder desk "lib/deep/only/")
-        (fiveam:is (equal '("lib/deep/only/") (ledger-folded (ledger-open directory))))))))
+        (fiveam:is (ledger-folded-p (ledger-open directory) "lib/deep/only/"))))))
 
 (fiveam:test a-comment-is-found-again-and-so-is-what-follows-a-place
   (with-unslop-folder (directory)

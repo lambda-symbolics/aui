@@ -618,21 +618,6 @@ regardless of which channel is shown when the function returns."
         (workbench-run-aside workbench ':participants (lambda () (world-participants world))))))
   (workbench--participants workbench))
 
-(-> workbench-leave (workbench) null)
-(defun workbench-leave (workbench)
-  "Leave the channel shown without attaching to another channel."
-  (composer-switch-draft workbench nil)
-  (let ((old (workbench-session workbench)))
-    (when old
-      (session-close old)))
-  (incf (workbench-generation workbench))
-  (workbench--reset-channel workbench)
-  (setf (workbench-session workbench)    nil
-        (workbench-attachment workbench) ':none
-        (workbench-overlay workbench)    nil)
-  (workbench-redraw workbench)
-  nil)
-
 (-> workbench-rename-channel-agent (workbench string string) null)
 (defun workbench-rename-channel-agent (workbench channel name)
   "Find the agent of CHANNEL and submit its rename on the open channel."
@@ -963,9 +948,6 @@ composer until the agent takes it up."
          (unless (workbench--command-p trimmed)
            (setf (workbench-pending workbench)
                  (append (workbench-pending workbench) (list (list identifier trimmed steer-p t)))))
-         ;; Show the output of a command under the command.
-         (setf (projector-invocation (workbench-projector workbench))
-               (and (workbench--command-p trimmed) trimmed))
          (setf (workbench-notice workbench)        nil
                (workbench-history-index workbench) nil)
          (unless (equal trimmed (first (workbench-history workbench)))

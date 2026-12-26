@@ -13,8 +13,6 @@
          (first      (transcript-append transcript (make-instance 'user-entry :text "one")))
          (second     (transcript-append transcript (make-instance 'assistant-entry :text "two"))))
     (fiveam:is (= 2 (transcript-length transcript)))
-    (fiveam:is (eq first (transcript-entry transcript 0)))
-    (fiveam:is (eq second (transcript-last transcript)))
     (fiveam:is (eq first (transcript-find transcript (entry-identifier first))))
     (fiveam:is (string/= (entry-identifier first) (entry-identifier second)))))
 
@@ -41,7 +39,7 @@
     (fiveam:is (= 2 (transcript-prepend transcript older)))
     (fiveam:is (equal '("old 1" "old 2" "new")
                       (map 'list #'user-entry-text (transcript-entries transcript))))
-    (fiveam:is (eq newest (transcript-last transcript)))
+    (fiveam:is (eq newest (aref (transcript-entries transcript) 2)))
     (fiveam:is (eq (first older) (transcript-find transcript (entry-identifier (first older)))))))
 
 (fiveam:test clearing-forgets-everything
@@ -49,5 +47,4 @@
     (transcript-append transcript (make-instance 'tool-entry :call-identifier "call-1"))
     (transcript-clear transcript)
     (fiveam:is (zerop (transcript-length transcript)))
-    (fiveam:is (null (transcript-find-tool transcript "call-1")))
-    (fiveam:is (null (transcript-last transcript)))))
+    (fiveam:is (null (transcript-find-tool transcript "call-1")))))

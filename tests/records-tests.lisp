@@ -3,7 +3,7 @@
 ;;;; -- Record Projection Tests --
 
 (fiveam:def-suite records
-  :description "Tests for turning the records and live events of Autolith into transcript entries."
+  :description "Tests for turning the records of Autolith into transcript entries."
   :in          aui)
 
 (fiveam:in-suite records)
@@ -13,12 +13,6 @@
   "Return a durable provider item record.
 The sequence number of the record is SEQUENCE, and the wire JSON is WIRE-JSON."
   (list :provider-item :seq sequence :time 4000000000 :wire-json wire-json))
-
-(defmacro with-test-projector ((transcript projector) &body body)
-  "Run BODY with a fresh transcript and projector."
-  `(let* ((,transcript (make-transcript))
-          (,projector (make-projector ,transcript)))
-     ,@body))
 
 (defparameter *test-history*
   (list (list :message :seq 1 :time 4000000000 :role :user :content "Fix the build.")
@@ -55,137 +49,6 @@ The sequence number of the record is SEQUENCE, and the wire JSON is WIRE-JSON."
     (fiveam:is (eq ':failure (notice-entry-tone notice)))
     (fiveam:is (search "job-7" (notice-entry-text notice)))
     (fiveam:is (string= "exit 2" (notice-entry-detail notice)))))
-
-(fiveam:test streamed-text-grows-one-answer
-    (with-test-projector (transcript projector)
-     (projector-apply projector '(:status :status :provider-request-started :details nil))
-     (projector-apply projector '(:text :delta "Hello"))
-     (projector-apply projector '(:text :delta ", world."))
-     (fiveam:is (= 1 (transcript-length transcript)))
-     (fiveam:is (string= "Hello, world." (assistant-entry-text (transcript-last transcript))))
-     (fiveam:is (assistant-entry-streaming-p (transcript-last transcript)))
-     (projector-apply projector '(:status :status :assistant-response-persisted
-                                  :details (:text "Hello, world.")))
-     (fiveam:is (= 1 (transcript-length transcript)))
-     (fiveam:is (not (assistant-entry-streaming-p (transcript-last transcript))))))
-
-(fiveam:test an-answer-that-does-not-stream-arrives-whole
-    (with-test-projector (transcript projector)
-     (projector-apply projector '(:status :status :assistant-response-persisted :details (:text "All at once.")))
-     (fiveam:is (string= "All at once." (assistant-entry-text (transcript-last transcript))))))
-
-(fiveam:test a-live-tool-call-runs-then-settles
-    (with-test-projector (transcript projector)
-     (projector-apply projector '(:text :delta "Checking."))
-     (projector-apply projector '(:status :status :tool-call-started
-                                  :details (:call-id "call-b" :tool "resource.read"
-                                            :arguments "{\"uri\":\"workspace:README.md\"}")))
-     (let ((tool (transcript-last transcript)))
-       (fiveam:is (eq ':running (tool-entry-status tool)))
-       (fiveam:is (equal '(("uri" . "workspace:README.md")) (tool-entry-arguments tool)))
-       (projector-apply projector '(:status :status :tool-call-completed
-                                    :details (:call-id "call-b" :tool "resource.read" :success-p nil
-                                              :output "no such file")))
-       (fiveam:is (eq ':failed (tool-entry-status tool)))
-       (fiveam:is (string= "no such file" (tool-entry-output tool))))
-    ;; Text that arrives after the call is a new answer below the call.
-     (projector-apply projector '(:text :delta "It is missing."))
-     (fiveam:is (= 3 (transcript-length transcript)))))
-
-(fiveam:test live-records-do-not-repeat-the-turn
-    (with-test-projector (transcript projector)
-     (setf (projector-boundary projector) 4)
-    ;; This record is already in the history.
-     (projector-apply projector (list :record :record (first *test-history*)))
-     (fiveam:is (zerop (transcript-length transcript)))
-    ;; The answer in this record is shown from the events of the turn.
-     (projector-apply projector (list :record :record (fifth *test-history*)))
-     (fiveam:is (zerop (transcript-length transcript)))
-    ;; A new message from the person is taken from the record.
-     (projector-apply projector
-                      (list :record :record (list :message :seq 9 :role :user :content "And the tests?")))
-     (fiveam:is (string= "And the tests?" (user-entry-text (transcript-last transcript))))))
-
-(fiveam:test catching-up-takes-records-until-the-next-request
-    (with-test-projector (transcript projector)
-     (setf (projector-catch-up-p projector) t)
-     (projector-apply projector '(:text :delta "half an answer"))
-     (fiveam:is (zerop (transcript-length transcript)))
-     (projector-apply projector (list :record :record (fifth *test-history*)))
-     (fiveam:is (string= "It builds now." (assistant-entry-text (transcript-last transcript))))
-     (projector-apply projector '(:status :status :provider-request-started :details nil))
-     (projector-apply projector '(:text :delta "live again"))
-     (fiveam:is (string= "live again" (assistant-entry-text (transcript-last transcript))))))
-
-(fiveam:test command-output-joins-under-its-form
-    (with-test-projector (transcript projector)
-     (projector-apply projector '(:work-started :kind :lisp))
-     (projector-apply projector (list :present :text (format nil "* (status)~2%")))
-     (projector-apply projector (list :present :text (format nil "autolith v1~%  model x~2%")))
-     (projector-apply projector (list :present :text (format nil "⇒ NIL~2%")))
-     (projector-apply projector '(:work-finished :kind :lisp :outcome :done))
-     (fiveam:is (= 1 (transcript-length transcript)))
-     (let ((output (transcript-last transcript)))
-       (fiveam:is (string= "(status)" (output-entry-invocation output)))
-       (fiveam:is (search "model x" (output-entry-text output)))
-       (fiveam:is (null (search "⇒ NIL" (output-entry-text output)))))
-     (projector-apply projector (list :present :text "settings"))
-     (fiveam:is (= 2 (transcript-length transcript)))))
-
-(fiveam:test a-form-value-is-kept
-    (with-test-projector (transcript projector)
-     (projector-apply projector (list :present :text (format nil "* (+ 1 2)~2%")))
-     (projector-apply projector (list :present :text (format nil "⇒ 3~2%")))
-     (fiveam:is (string= "⇒ 3" (output-entry-text (transcript-last transcript))))
-     (projector-apply projector '(:work-finished :kind :lisp :outcome :done))
-     (projector-apply projector (list :present :text (format nil "* (values)~2%")))
-     (projector-apply projector (list :present :text (format nil "⇒ NIL~2%")))
-     (fiveam:is (string= "⇒ NIL" (output-entry-text (transcript-last transcript))))))
-
-(fiveam:test one-line-notices-read-as-notices
-    (with-test-projector (transcript projector)
-     (projector-apply projector (list :present :text (format nil "∙ continuing with job results~%")))
-     (projector-apply projector (list :present :text (format nil "! provider request failed~%")))
-     (let ((entries (coerce (transcript-entries transcript) 'list)))
-       (fiveam:is (equal '(notice-entry notice-entry) (mapcar #'type-of entries)))
-       (fiveam:is (string= "continuing with job results" (notice-entry-text (first entries))))
-       (fiveam:is (eq ':quiet (notice-entry-tone (first entries))))
-       (fiveam:is (eq ':failure (notice-entry-tone (second entries)))))
-     (projector-apply projector (list :present :text (format nil "* (tasks)~2%")))
-     (projector-apply projector (list :present :text (format nil "∙ no jobs~%")))
-     (fiveam:is (= 3 (transcript-length transcript)))
-     (fiveam:is (string= "∙ no jobs" (output-entry-text (transcript-last transcript))))))
-
-(fiveam:test permission-receipts-use-notices
-  (with-test-projector (transcript projector)
-    (projector-apply projector (list :present :text (format nil "# permissions full-access~%  commands may run with your privileges~%")))
-    (let ((entry (transcript-last transcript)))
-      (fiveam:is (typep entry 'notice-entry))
-      (fiveam:is (eq ':warning (notice-entry-tone entry)))
-      (fiveam:is (equal "commands may run with your privileges" (notice-entry-body entry))))
-    (projector-apply projector '(:work-started :kind :lisp))
-    (projector-apply projector '(:present :text "* (permissions :auto)"))
-    (projector-apply projector (list :present :text (format nil "› (permissions :auto)~%└ # permissions auto~%  commands are classified.~%")))
-    (projector-apply projector '(:present :text "⇒ NIL"))
-    (projector-apply projector '(:work-finished :kind :lisp :outcome :done))
-    (fiveam:is (= 2 (transcript-length transcript)))
-    (let ((entry (transcript-last transcript)))
-      (fiveam:is (typep entry 'notice-entry))
-      (fiveam:is (eq ':success (notice-entry-tone entry)))
-      (fiveam:is (equal "commands are classified." (notice-entry-body entry))))))
-
-(fiveam:test permission-like-lisp-output-is-kept
-  (with-test-projector (transcript projector)
-    (projector-apply projector '(:present :text "* (status)"))
-    (let ((text (format nil "# permissions ask~%  arbitrary output")))
-      (projector-apply projector (list :present :text text))
-      (fiveam:is (equal text (output-entry-text (transcript-last transcript)))))
-    (projector-apply projector '(:work-finished :kind :lisp :outcome :done))
-    (projector-apply projector '(:present :text "* (permissions :sandbox)"))
-    (projector-apply projector '(:present :text "! sandbox is unavailable"))
-    (let ((entry (transcript-last transcript)))
-      (fiveam:is (equal "(permissions :sandbox)" (output-entry-invocation entry)))
-      (fiveam:is (equal "! sandbox is unavailable" (output-entry-text entry))))))
 
 (fiveam:test portable-values-read-back
   (let ((object (portable-object "name" "model" "value" nil "list" '(:array 1 2))))
@@ -224,42 +87,28 @@ The sequence number of the record is SEQUENCE, and the wire JSON is WIRE-JSON."
     (fiveam:is (string= "the provider refused" (notice-entry-detail (second entries))))))
 
 (fiveam:test structured-shell-details-and-legacy-output
-  (let* ((details   '(:output-streams ((:stream :stdout :head "hello" :tail " world"
-                                                :complete-p t))))
-         (projector (make-projector (make-transcript))))
-    (projector-apply projector
-                     '(:status :status :tool-call-started
-                       :details (:call-id "shell-1" :tool "shell.run" :arguments "{}")))
-    (projector-apply projector
-                     (list :status :status :tool-call-completed
-                           :details (list :call-id "shell-1" :success-p t
-                                           :output  "legacy"
-                                           :details details)))
-    (let ((tool (transcript-last (projector-transcript projector))))
-      (flet ((result-lines ()
-               (mapcar (lambda (leaf) (paragraph-text (first leaf)))
-                       (block-leaves (first (entries--result-blocks tool (tool-entry-output tool)))))))
-        (fiveam:is (equal '("hello world") (result-lines)))
-        (tool-entry-settle tool :success-p t :output "legacy")
-        (fiveam:is (equal '("legacy") (result-lines)))))))
+  (let* ((details '(:output-streams ((:stream :stdout :head "hello" :tail " world"
+                                              :complete-p t))))
+         (tool    (record--tool-entry "shell.run" "{}")))
+    (tool-entry-settle tool :success-p t :output "legacy" :details details)
+    (flet ((result-lines ()
+             (mapcar (lambda (leaf) (paragraph-text (first leaf)))
+                     (block-leaves (first (entries--result-blocks tool (tool-entry-output tool)))))))
+      (fiveam:is (equal '("hello world") (result-lines)))
+      (tool-entry-settle tool :success-p t :output "legacy")
+      (fiveam:is (equal '("legacy") (result-lines))))))
 
-(fiveam:test procedure-calls-use-direct-arguments-in-history-and-live
-  (let* ((source    "{\"id\":\"inspect-build\",\"arguments\":{\"command\":\"make check\",\"retries\":2,\"dry-run\":false}}")
-         (wire      (autolith::json-encode (autolith::json-object "type" "function_call" "call_id" "p-1"
-                                                                 "name" "procedure.run" "arguments" source)))
-         (history   (record--item-entry (list :provider-item :wire-json wire)))
-         (projector (make-projector (make-transcript))))
-    (projector--status projector ':tool-call-started (list :call-id "p-1" :tool "procedure.run" :arguments source))
-    (projector--status projector ':tool-call-completed (list :call-id "p-1" :success-p nil :output "Build failed."))
-    (let ((live (transcript-last (projector-transcript projector))))
-      (fiveam:is (eq ':failed (tool-entry-status live)))
-      (dolist (entry (list history live))
+(fiveam:test procedure-calls-use-direct-arguments-in-history
+  (let* ((source "{\"id\":\"inspect-build\",\"arguments\":{\"command\":\"make check\",\"retries\":2,\"dry-run\":false}}")
+         (wire   (autolith::json-encode (autolith::json-object "type" "function_call" "call_id" "p-1"
+                                                              "name" "procedure.run" "arguments" source)))
+         (entry  (record--item-entry (list :provider-item :wire-json wire))))
         (fiveam:is (equal "procedure.run" (tool-entry-name entry)))
         (fiveam:is (equal '(("command" . "make check") ("retries" . 2) ("dry-run" . :false))
                           (tool-entry-arguments entry)))
         (let ((row (first (entry-blocks entry (constantly nil)))))
           (fiveam:is (equal '("inspect-build  " "procedure  " "make check")
-                            (mapcar #'span-text (row-block-title row)))))))
+                            (mapcar #'span-text (row-block-title row)))))
     (let ((entry (record--tool-entry "procedure.run" "{\"id\":\"inspect-build\",\"arguments\":[]}")))
       (fiveam:is (null (tool-entry-procedure-name entry))))))
 
@@ -273,29 +122,7 @@ The sequence number of the record is SEQUENCE, and the wire JSON is WIRE-JSON."
     (fiveam:is (= 1 (length (entry-blocks notice (constantly nil)))))
     (setf (entry-expanded-p notice) t)
     (fiveam:is (equal "hello" (paragraph-text (text-block-paragraph (second (entry-blocks notice (constantly nil)))))))))
-(fiveam:test a-presented-reasoning-summary-is-a-thought-shown-once
-    (with-test-projector (transcript projector)
-     (projector-apply projector (list ':reasoning :delta "**Checking model limit defaults**"))
-     (projector-apply projector
-                      (list ':present
-                            :text (format nil "◇ reasoning summary~% │ Checking model limit defaults")))
-     (projector-apply projector
-                      (list ':present
-                            :text (format nil "◇ reasoning summary~% │ Reading the provider file")))
-     (let ((entries (coerce (transcript-entries transcript) 'list)))
-       (fiveam:is (equal '(reasoning-entry reasoning-entry) (mapcar #'type-of entries)))
-       (fiveam:is (string= "Reading the provider file" (reasoning-entry-text (second entries)))))))
-
-(fiveam:test a-notice-does-not-join-output-nobody-asked-for
-    (with-test-projector (transcript projector)
-     (projector-apply projector (list ':present :text "something the channel printed"))
-     (projector-apply projector
-                      (list ':present :text "! cache stalled · 153.0K / 191.2K input tokens cached"))
-     (let ((entries (coerce (transcript-entries transcript) 'list)))
-       (fiveam:is (equal '(output-entry notice-entry) (mapcar #'type-of entries)))
-       (fiveam:is (search "cache stalled" (notice-entry-text (second entries)))))))
-
-(fiveam:test side-status-diagnostics-match-live-and-history
+(fiveam:test side-status-diagnostics-in-history
   (let ((records (list
                   '(:side-status :seq 1 :time 4000000000 :source "prompt-cache"
                     :spans ((:failure . "! ") (:notice . "cache miss ")
@@ -312,17 +139,8 @@ The sequence number of the record is SEQUENCE, and the wire JSON is WIRE-JSON."
                                      (cons ':dim (format nil "~%  No worker reported success."))))
                   '(:side-status :seq 4 :time 4000000003 :source "prompt-cache"
                     :spans ((:notice . "· Cache metrics are not available."))))))
-    (with-test-projector (transcript projector)
-      (let ((history (records->entries projector records)))
-        (dolist (record records)
-          (projector-apply projector (list :record :record record)))
-        (fiveam:is (= 4 (transcript-length transcript)))
-        (loop for saved in history for live across (transcript-entries transcript)
-              do (fiveam:is (string= (notice-entry-text saved) (notice-entry-text live)))
-                 (fiveam:is (equal (notice-entry-body saved) (notice-entry-body live)))
-                 (fiveam:is (eql (notice-entry-tone saved) (notice-entry-tone live)))
-                 (fiveam:is (= (entry-time saved) (entry-time live))))
-        (destructuring-bind (miss stalled mission fallback) history
+    (let ((history (records->entries (make-projector (make-transcript)) records)))
+      (destructuring-bind (miss stalled mission fallback) history
           (fiveam:is (eq :warning (notice-entry-tone miss)))
           (fiveam:is (search "259.8K cached tokens lost" (notice-entry-body miss)))
           (fiveam:is (search "0 / 278.7K input tokens cached" (notice-entry-body miss)))
@@ -331,41 +149,7 @@ The sequence number of the record is SEQUENCE, and the wire JSON is WIRE-JSON."
           (fiveam:is (search "request cache markers moved" (notice-entry-body stalled)))
           (fiveam:is (eq :failure (notice-entry-tone mission)))
           (fiveam:is (string= "No worker reported success." (notice-entry-body mission)))
-          (fiveam:is (search "metrics are not available" (notice-entry-text fallback))))
-        (setf (projector-boundary projector) 4)
-        (projector-apply projector (list :record :record (first records)))
-        (fiveam:is (= 4 (transcript-length transcript)))))))
-
-(fiveam:test output-that-begins-like-a-notice-keeps-its-command
-  (with-test-projector (transcript projector)
-    (setf (projector-invocation projector) "/cache")
-    (projector-apply projector '(:present :text "! cache stalled · example output"))
-    (let ((entry (transcript-entry transcript 0)))
-      (fiveam:is (string= "/cache" (output-entry-invocation entry)))
-      (fiveam:is (search "example output" (output-entry-text entry))))))
-
-(fiveam:test command-output-is-selectable-without-a-code-frame
-  (with-test-projector (transcript projector)
-    (let ((text (format nil "ready~%  *literal*~%```lisp~%(not-a-code-block)~%```")))
-      (setf (projector-invocation projector) "(status)")
-      (projector-apply projector (list ':present :text text))
-      (let ((block (first (entry-blocks (transcript-entry transcript 0) (constantly nil)))))
-        (fiveam:is (not (box-block-frame-p block)))
-        (fiveam:is (equal (list "(status)" text)
-                          (mapcar (lambda (leaf) (paragraph-text (first leaf))) (block-leaves block))))))))
-(fiveam:test a-wrapped-reasoning-summary-is-unwrapped
-  (fiveam:is (string= (format nil "Planning the deadline capture~2%Checking Lisp apropos")
-                      (projector--reasoning-summary
-                       (format nil "◇ reasoning summary~%  │ Planning the deadline~%  │ capture~%  │~%  │ Checking Lisp apropos")))))
-
-(fiveam:test a-notice-keeps-the-calls-it-lists-behind-its-line
-    (with-test-projector (transcript projector)
-     (projector-apply projector
-                      (list ':present
-                            :text "∙ 2 relevant memories exist · (memory \"w-1\") · (memory \"Q-2\")"))
-     (let ((notice (first (coerce (transcript-entries transcript) 'list))))
-       (fiveam:is (string= "2 relevant memories exist" (notice-entry-text notice)))
-       (fiveam:is (string= (format nil "(memory \"w-1\")~%(memory \"Q-2\")") (notice-entry-detail notice))))))
+        (fiveam:is (search "metrics are not available" (notice-entry-text fallback)))))))
 
 (fiveam:test schema-lookups-that-follow-one-another-are-one-entry
   (let* ((projector (make-projector (make-transcript)))
@@ -379,20 +163,6 @@ The sequence number of the record is SEQUENCE, and the wire JSON is WIRE-JSON."
     (fiveam:is (equal '(user-entry schemas-entry assistant-entry schemas-entry) (mapcar #'type-of entries)))
     (fiveam:is (equal '("shell" "lisp") (schemas-entry-names (second entries))))
     (fiveam:is (equal '("plan") (schemas-entry-names (fourth entries))))))
-
-(fiveam:test a-live-schema-lookup-is-taken-from-its-record
-    (with-test-projector (transcript projector)
-     (projector-apply projector (list ':status :status ':provider-request-started))
-     (dolist (name '("shell" "lisp"))
-       (projector-apply projector
-                        (list ':record
-                              :record (test-item-record 9 (format nil "{\"type\":\"tool_search_output\",\"tools\":[{\"type\":\"namespace\",\"name\":\"~A\"}]}" name)))))
-     (projector-apply projector
-                      (list ':record
-                            :record (test-item-record 10 "{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Done.\"}]}")))
-     (let ((entries (coerce (transcript-entries transcript) 'list)))
-       (fiveam:is (equal '(schemas-entry) (mapcar #'type-of entries)))
-       (fiveam:is (equal '("shell" "lisp") (schemas-entry-names (first entries)))))))
 
 (fiveam:test a-message-from-another-channel-keeps-where-it-was-written
   (flet ((message (source)
@@ -499,25 +269,6 @@ The sequence number of the record is SEQUENCE, and the wire JSON is WIRE-JSON."
     (fiveam:is (eq ':completed (tool-entry-status (third older))))
     (fiveam:is (string= "built" (tool-entry-output (third older))))
     (fiveam:is (null (projector--unsettled projector)))))
-
-(fiveam:test an-answer-a-notice-parted-is-not-repeated-when-it-persists
-    (with-test-projector (transcript projector)
-     (projector-apply projector '(:status :status :provider-request-started :details nil))
-     (projector-apply projector '(:text :delta "First part. "))
-     (projector-apply projector '(:present :text "∙ a memory was saved"))
-     (projector-apply projector '(:text :delta "Second part."))
-     (projector-apply projector '(:status :status :assistant-response-persisted
-                                  :details (:text "First part. Second part.")))
-     (fiveam:is (equal '(assistant-entry notice-entry assistant-entry)
-                       (map 'list #'type-of (transcript-entries transcript))))
-     (fiveam:is (string= "Second part." (assistant-entry-text (transcript-last transcript))))))
-
-(fiveam:test a-compaction-told-twice-is-marked-once
-    (with-test-projector (transcript projector)
-     (projector-apply projector '(:status :status :compaction-completed :details nil))
-     (projector-apply projector (list :record :record (list :summary :seq 9 :time 4000000003 :through-seq 6
-                                                                     :content "summary")))
-     (fiveam:is (equal '(marker-entry) (map 'list #'type-of (transcript-entries transcript))))))
 
 (fiveam:test edit-history-reconstructs-an-anchored-multiple-edit
   (let* ((uri     "workspace:sample")

@@ -13,9 +13,6 @@
 (defparameter *green* '(63 182 139)
   "The Common Lisp green. It is used for what is working, live or accepted.")
 
-(defparameter *green-light* '(63 182 139)
-  "The brand green on ink.")
-
 (defparameter *red* '(138 28 28)
   "The ink used for failures and for destructive choices.")
 

@@ -332,11 +332,6 @@ It is incremented on each change to the sequence or to an entry."))
   "Return the number of entries in TRANSCRIPT."
   (length (transcript-entries transcript)))
 
-(-> transcript-entry (transcript integer) (values entry &rest t))
-(defun transcript-entry (transcript position)
-  "Return the entry at POSITION in TRANSCRIPT. Position 0 is the oldest entry."
-  (aref (transcript-entries transcript) position))
-
 (-> transcript-find (transcript string) (or null entry))
 (defun transcript-find (transcript identifier)
   "Return the entry of TRANSCRIPT with the identifier IDENTIFIER, or NIL."
@@ -346,13 +341,6 @@ It is incremented on each change to the sequence or to an entry."))
 (defun transcript-find-tool (transcript call-identifier)
   "Return the tool entry of TRANSCRIPT for CALL-IDENTIFIER, or NIL."
   (values (gethash call-identifier (transcript--tools transcript))))
-
-(-> transcript-last (transcript) (or null entry))
-(defun transcript-last (transcript)
-  "Return the newest entry of TRANSCRIPT, or NIL if TRANSCRIPT is empty."
-  (let ((entries (transcript-entries transcript)))
-    (when (plusp (length entries))
-      (aref entries (1- (length entries))))))
 
 (-> transcript--register (transcript entry) (values entry &rest t))
 (defun transcript--register (transcript entry)
