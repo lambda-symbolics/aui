@@ -228,6 +228,27 @@ Later regions are on top; an actionable default-cursor region uses a hand cursor
       (lightfast:redraw native)))
   nil)
 
+(-> stage--paint-tooltip (stage) null)
+(defun stage--paint-tooltip (stage)
+  "Draw the tooltip below the hot region, or above it if it would not fit."
+  (let* ((region  (and (not (stage-active stage))
+                       (stage--find-region stage (stage-hot stage))))
+         (tooltip (and region (region-tooltip region))))
+    (when tooltip
+      (let* ((style  (text-style ':meta))
+             (text   (text-fit tooltip style (max 1 (- (stage-width stage) 28))))
+             (width  (+ 12 (text-width text style)))
+             (height (+ 8 (text-style-line-height style)))
+             (x      (max 4 (min (region-x region) (- (stage-width stage) width 4))))
+             (below  (+ (region-y region) (region-height region) 6))
+             (y      (max 4 (if (<= (+ below height 4) (stage-height stage))
+                               below
+                               (- (region-y region) height 6)))))
+        (paint-fill x y :width width :height height :color *paper*)
+        (paint-frame x y :width width :height height)
+        (paint-text-in text style :x (+ x 6) :y (+ y 4) :width (- width 12) :height (- height 8)))))
+  nil)
+
 (-> stage--paint (stage) null)
 (defun stage--paint (stage)
   "Draw the stage. Fill it with paper, call the painter and keep the regions declared by the painter."
@@ -240,6 +261,8 @@ Later regions are on top; an actionable default-cursor region uses a hand cursor
         (stage--drawing stage) nil)
   ;; The pointer has not moved. However, the region under it can be different.
   (stage--track stage (stage-pointer-x stage) (stage-pointer-y stage) :redraw-p nil)
+  (let ((*on-ink-p* nil))
+    (stage--paint-tooltip stage))
   nil)
 
 (-> stage--track (stage integer integer &key (:redraw-p boolean)) null)
@@ -252,7 +275,6 @@ Later regions are on top; an actionable default-cursor region uses a hand cursor
          (cursor (if region (region-cursor region) ':default)))
     (unless (equal hot (stage-hot stage))
       (setf (stage-hot stage) hot)
-      (lightfast:set-tooltip (stage-canvas stage) (and region (region-tooltip region)))
       (when redraw-p
         (stage-redraw stage)))
     (unless (eq cursor (stage--cursor stage))
