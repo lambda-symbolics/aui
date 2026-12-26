@@ -64,8 +64,7 @@ Each name is looked up once."
 The plan is the latest plan update. The files are a list of (PATHNAME . CHANGED-P)
 pairs, with the last touched file first and each file once. If a file was changed
 by a tool, it is marked as changed even if an answer names it later. The messages
-are the entries sent to the agent by the person and by other participants, with
-the oldest first."
+are the entries sent by the person, with the oldest first."
   (let ((plan     nil)
         (files    nil)
         (messages nil))
@@ -90,7 +89,8 @@ the oldest first."
                        (when (stringp uri)
                          (touch uri t))))))
                  (user-entry
-                  (push entry messages)))))
+                  (unless (user-entry-sender entry)
+                    (push entry messages))))))
     (setf (digest-plan digest)        plan
           (digest-plan-layout digest) nil
           (digest-files digest)       files

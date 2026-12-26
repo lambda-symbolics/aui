@@ -70,6 +70,7 @@ The folder has a file for each of NAMES, and it is deleted after BODY."
                                           :name "resource.edit" :status ':failed
                                           :arguments '(("uri" . "workspace:notes.md")))
                            (make-instance 'user-entry :text "The Makefile reads well." :sender "review")
+                           (make-instance 'user-entry :text "Check the build again.")
                            (make-instance 'tool-entry
                                           :name "plan.update" :status ':completed
                                           :arguments '(("plan" . ((("step" . "Read it") ("status" . "completed"))
@@ -88,9 +89,8 @@ The folder has a file for each of NAMES, and it is deleted after BODY."
                                 collect (cons (enough-namestring file (truename directory)) changed-p))))
         (fiveam:is (equal "src" (file-place (first (third (digest-files digest))) (digest-root digest))))
         (fiveam:is (equal "" (file-place (first (first (digest-files digest))) (digest-root digest))))
-        ;; The messages are from the person and from the other participants.
-        ;; The oldest message is first.
-        (fiveam:is (equal '("Why does the build fail?" "The Makefile reads well.")
+        ;; Personal messages are listed in conversation order.
+        (fiveam:is (equal '("Why does the build fail?" "Check the build again.")
                           (mapcar #'user-entry-text (digest-messages digest))))))))
 
 (fiveam:test a-folder-reached-through-a-link-still-places-its-files
