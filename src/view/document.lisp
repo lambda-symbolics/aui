@@ -328,9 +328,17 @@ are added to the scroll to preserve the position within that item."
 
 (-> document-scroll-to-entry (document entry) null)
 (defun document-scroll-to-entry (document entry)
-  "Scroll DOCUMENT so that ENTRY is at the top of the view. The view only follows the newest entry again if the scroll is at the bottom."
-  (let ((item (find entry (document--items document) :key #'item-entry)))
+  "Scroll DOCUMENT to the message identified by ENTRY. Follow new output only if the target is at the bottom."
+  (document-sync document (max 1 (document--column-width document)))
+  (let* ((identifier (entry-identifier entry))
+         (item       (find-if (lambda (item)
+                                (or (eq entry (item-entry item))
+                                    (and identifier (equal identifier (entry-identifier (item-entry item))))))
+                              (document--items document))))
     (when item
+      (unless (document--current-p document item)
+        (document--lay-item document item)
+        (document--place-items document))
       (let* ((maximum (document--maximum-scroll document))
              (target  (max 0 (min maximum (- (item-top item) 12)))))
         (setf (document-scroll document)      target

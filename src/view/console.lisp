@@ -471,29 +471,33 @@ here."
                          :action (lambda () (files-show workbench))))
   nil)
 
-(-> console--message-line (user-entry) string)
+(-> console--message-line ((or user-entry assistant-entry)) string)
 (defun console--message-line (entry)
-  "Return the start of the message ENTRY as one line without Markdown marks. If the sender is not the person, the line starts with the name of the sender."
-  (let* ((text  (user-entry-text entry))
+  "Return the start of the message or answer ENTRY as one line without Markdown marks."
+  (let* ((text  (etypecase entry
+                  (user-entry
+                   (user-entry-text entry))
+                  (assistant-entry
+                   (assistant-entry-text entry))))
          (start (format nil "~{~A~}"
                         (mapcar #'first
                                 (markdown-inline
                                  (entries--one-line (subseq text 0 (min 240 (length text)))))))))
-    (format nil "~@[~A: ~]~A"
-            (user-entry-sender entry)
-            (cond
-              ((plusp (length start))
-               start)
-              ((user-entry-images entry)
-               "an image")
-              (t
-               "an empty message")))))
+    (cond
+      ((plusp (length start))
+       start)
+      ((and (typep entry 'user-entry)
+            (or (user-entry-images entry) (user-entry-image-attachments entry)))
+       "an image")
+      (t
+       "an empty message"))))
 
 (-> console--paint-messages (workbench stage digest &key (:x integer) (:y integer) (:width integer)) null)
 (defun console--paint-messages (workbench stage digest &key x y width)
   "Draw the messages in DIGEST, the oldest first. Each message has the time it was sent, if the time is known. A click on a message shows it in the conversation."
   (let* ((meta   (text-style ':meta))
          (small  (text-style ':small))
+         (bold   (text-style ':small :face ':serif-bold))
          (height *console-row-height*)
          ;; Put the times in a column of their own if any message has a time.
          (indent (if (some #'entry-time (digest-messages digest)) 50 2)))
@@ -510,11 +514,12 @@ here."
                                            :y      top
                                            :width  44
                                            :height height))
-                          (paint-text-in (console--message-line message) small
-                                         :x      (+ x indent)
-                                         :y      top
-                                         :width  (max 0 (- width indent 6))
-                                         :height height)))
+                          (paint-text-in (console--message-line message)
+                                         (if (typep message 'assistant-entry) bold small)
+                                        :x      (+ x indent)
+                                        :y      top
+                                        :width  (max 0 (- width indent 6))
+                                        :height height)))
                    (if (stage-hot-p stage identifier)
                        (with-inversion (x top width height)
                          (content))

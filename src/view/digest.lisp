@@ -6,9 +6,9 @@
   "A list of the tools that change the file named by the uri argument.")
 
 (defstruct digest
-  "A summary of one transcript at one length. It contains the current plan, the touched files, the sent messages and caches of file names."
+  "A summary of one transcript revision. It contains the current plan, touched files, messages and cached file names."
   (transcript  nil)
-  (length      -1  :type integer)
+  (revision    -1  :type integer)
   (working-p   nil :type boolean)
   (directory   ""  :type string)
   (root        ""  :type string)
@@ -64,7 +64,7 @@ Each name is looked up once."
 The plan is the latest plan update. The files are a list of (PATHNAME . CHANGED-P)
 pairs, with the last touched file first and each file once. If a file was changed
 by a tool, it is marked as changed even if an answer names it later. The messages
-are the entries sent by the person, with the oldest first."
+are the personal messages and agent answers, with the oldest first."
   (let ((plan     nil)
         (files    nil)
         (messages nil))
@@ -77,6 +77,7 @@ are the entries sent by the person, with the oldest first."
       (loop for entry across (transcript-entries (digest-transcript digest))
             do (typecase entry
                  (assistant-entry
+                   (push entry messages)
                   (dolist (name (digest--names digest entry))
                     (touch name nil)))
                  (tool-entry
@@ -101,10 +102,9 @@ are the entries sent by the person, with the oldest first."
 (defun workbench-digest (workbench)
   "Return the digest of the shown conversation.
 
-The digest is read again if an entry arrived, if the agent started or stopped
-working, or if the folder of the channel changed."
+The digest is read again if the transcript revision, activity or folder changes."
   (let* ((transcript (workbench-transcript workbench))
-         (length     (transcript-length transcript))
+         (revision   (transcript-revision transcript))
          (working-p  (workbench-working-p workbench))
          (directory  (workbench-directory workbench))
          (digest     (workbench--digest workbench)))
@@ -113,12 +113,12 @@ working, or if the folder of the channel changed."
                  (string= directory (digest-directory digest)))
       (setf digest                        (digest-create transcript directory)
             (workbench--digest workbench) digest))
-    (unless (and (= length (digest-length digest))
+    (unless (and (= revision (digest-revision digest))
                  (eq working-p (digest-working-p digest)))
       ;; The agent can create files while it works, so the names are looked up again.
       (when (and (digest-working-p digest) (not working-p))
         (clrhash (digest-resolved digest)))
-      (setf (digest-length digest)    length
+      (setf (digest-revision digest) revision
             (digest-working-p digest) working-p)
       (digest--read digest))
     digest))

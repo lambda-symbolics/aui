@@ -89,9 +89,18 @@ The folder has a file for each of NAMES, and it is deleted after BODY."
                                 collect (cons (enough-namestring file (truename directory)) changed-p))))
         (fiveam:is (equal "src" (file-place (first (third (digest-files digest))) (digest-root digest))))
         (fiveam:is (equal "" (file-place (first (first (digest-files digest))) (digest-root digest))))
-        ;; Personal messages are listed in conversation order.
-        (fiveam:is (equal '("Why does the build fail?" "Check the build again.")
-                          (mapcar #'user-entry-text (digest-messages digest))))))))
+        ;; Personal messages and answers are listed in conversation order.
+        (fiveam:is (equal '("Why does the build fail?"
+                            "See `src/window.lisp` and [the notes](notes.md)."
+                            "Check the build again."
+                            "The `Makefile` is fixed; `make` builds it.")
+                          (mapcar (lambda (entry)
+                                    (etypecase entry
+                                      (user-entry
+                                       (user-entry-text entry))
+                                      (assistant-entry
+                                       (assistant-entry-text entry))))
+                                  (digest-messages digest))))))))
 
 (fiveam:test a-folder-reached-through-a-link-still-places-its-files
   (with-test-folder (directory "src/window.lisp")
