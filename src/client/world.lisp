@@ -287,6 +287,26 @@
   "Return all graphical channel rows other than home, including folded channels."
   (catalogue-view-channels (world--catalogue world)))
 
+(-> world-channel-label (world (or null string)) string)
+(defun world-channel-label (world identifier)
+  "Return the agent name for IDENTIFIER, or the channel address if the name is unavailable. NIL refers to the current channel."
+  (let* ((identifier (or identifier (catalogue-view-current (world--catalogue world))))
+         (row        (and identifier
+                          (find-if (lambda (row)
+                                     (let ((id (getf row :id)))
+                                       (or (equal identifier id)
+                                           (equal identifier (channel-display-name id))
+                                           (equal identifier (getf row :name)))))
+                                   (world-channel-rows world))))
+         (name       (portable-string (getf row :name))))
+    (cond
+      (name
+       (format nil "@~A" name))
+      (identifier
+       identifier)
+      (t
+       "current channel"))))
+
 (-> channel-row-waiting-p (list) boolean)
 (defun channel-row-waiting-p (row)
   "Return T if the agent in ROW is waiting for jobs or other agents."

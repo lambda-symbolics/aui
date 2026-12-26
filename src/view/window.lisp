@@ -724,7 +724,9 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
                                         (composer--insert workbench (composer--caret workbench) text)
                                         (window-focus-composer workbench))
           *entry-channel-opener*       (lambda (identifier)
-                                         (workbench-open workbench :channel identifier)))
+                                         (workbench-open workbench :channel identifier))
+          *entry-channel-labeler*      (lambda (identifier)
+                                         (world-channel-label (workbench-world workbench) identifier)))
     ;; Fix the size given on the command line, so that a tiling compositor
     ;; floats the window at that size. This is used to look at other layouts.
     (if (launch-size launch)

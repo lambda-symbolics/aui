@@ -6,6 +6,10 @@
   '("command" "forms" "form" "uri" "path" "query" "pattern" "patterns" "url" "system" "name" "task" "text")
   "A list of the argument names that are tried in order for the one-line preview of a tool call.")
 
+(defvar *entry-channel-labeler* nil
+  "A function that returns an agent name for a channel address, or NIL.
+A NIL address refers to the current channel.")
+
 (defparameter *output-preview-lines* 14
   "The number of lines shown from the detail of an opened notice.")
 
@@ -54,16 +58,22 @@
 
 (-> tool-entry-preview (tool-entry) string)
 (defun tool-entry-preview (entry)
-  "Return the one-line preview of the tool call ENTRY. The preview is the command, path, query or first argument."
-  (let* ((arguments (tool-entry-arguments entry))
-         (member    (or (loop for key in *tool-preview-keys*
-                              for found = (assoc key arguments :test #'string=)
-                              when found
-                                do (return found))
-                        (first arguments))))
-    (if member
-        (entries--one-line (entries--value-text (rest member)))
-        "")))
+  "Return the recipient of a channel send, or a one-line preview of other tool arguments."
+  (let ((arguments (tool-entry-arguments entry)))
+    (when (equal (tool-entry-name entry) "channel.send")
+      (let ((channel (portable-string (rest (assoc "channel" arguments :test #'string=)))))
+        (return-from tool-entry-preview
+          (format nil "to ~A" (if *entry-channel-labeler*
+                                  (funcall *entry-channel-labeler* channel)
+                                  (or channel "current channel"))))))
+    (let ((member (or (loop for key in *tool-preview-keys*
+                            for found = (assoc key arguments :test #'string=)
+                            when found
+                              do (return found))
+                      (first arguments))))
+      (if member
+          (entries--one-line (entries--value-text (rest member)))
+          ""))))
 
 (-> entries--duration (real) string)
 (defun entries--duration (seconds)
