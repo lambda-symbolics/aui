@@ -135,10 +135,7 @@
               (item "Copy the channel identifier"
                     (lambda ()
                       (when (workbench-channel workbench)
-                        (lightfast:copy-text (workbench-channel workbench)))))
-              (item "Copy the conversation"
-                    (lambda ()
-                      (lightfast:copy-text (transcript-plain-text (workbench-transcript workbench)))))))
+                        (lightfast:copy-text (workbench-channel workbench)))))))
        :x x
        :y y)))
   nil)

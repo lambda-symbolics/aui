@@ -404,14 +404,3 @@ The revisions of ENTRY and TRANSCRIPT are incremented."
   (clrhash (transcript--tools transcript))
   (incf (transcript-revision transcript))
   transcript)
-
-(-> transcript-plain-text (transcript) string)
-(defun transcript-plain-text (transcript)
-  "Return the messages and the answers of TRANSCRIPT as plain text."
-  (with-output-to-string (stream)
-    (loop for entry across (transcript-entries transcript)
-          do (typecase entry
-               (user-entry
-                (format stream "You: ~A~2%" (user-entry-text entry)))
-               (assistant-entry
-                (format stream "~A~2%" (assistant-entry-text entry)))))))
