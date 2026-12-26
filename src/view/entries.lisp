@@ -211,6 +211,21 @@ after the settled part is typeset again."
                            :style (text-style ':heading-2) :margin-top 16 :margin-bottom 4)
           blocks)))
 
+(-> entries--reasoning-preview (string) string)
+(defun entries--reasoning-preview (text)
+  "Return a one-line reasoning preview with centered dots between paragraphs."
+  (entries--one-line
+   (with-output-to-string (stream)
+     (loop with separator = nil
+           for line in (markdown-lines (subseq text 0 (min 200 (length text))))
+           for body = (string-trim '(#\Space #\Tab) line)
+           do (if (zerop (length body))
+                  (when separator (setf separator " · "))
+                  (progn
+                    (when separator (write-string separator stream))
+                    (write-string body stream)
+                    (setf separator " ")))))))
+
 (defmethod entry-blocks ((entry reasoning-entry) toggle)
   "Draw the reasoning of the agent as a closed row. The reasoning is shown in small italics in the opened row."
   (let* ((text       (reasoning-entry-text entry))
@@ -232,8 +247,7 @@ after the settled part is typeset again."
                                                                  label)
                                                       (prose-spans
                                                        (markdown-inline
-                                                        (entries--one-line
-                                                         (subseq text 0 (min 200 (length text)))))
+                                                        (entries--reasoning-preview text))
                                                        (text-style ':label)))
                                     :style      label
                                     :action     toggle
