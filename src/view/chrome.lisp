@@ -101,9 +101,7 @@
       (workbench-menu
        workbench
        (append
-        (list (item "New channel here"
-                    (lambda () (workbench-new-channel workbench)))
-              (item "New channel in another folder…"
+        (list (item "New channel in another folder…"
                     (lambda () (workbench-new-channel-elsewhere workbench)))
               (item (if *theme-dark-p* "Use light theme" "Use dark theme")
                     (lambda () (window-toggle-theme workbench)))

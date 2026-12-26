@@ -311,7 +311,6 @@ Channels in open and closed groups are searched."
                   :mark      ':plus
                   :mark-size 13
                   :action    (lambda ()
-                               (sidebar--close-drawer workbench)
                                (workbench-new-channel workbench)
                                (window-arrange workbench)
                                (window-focus-composer workbench))
