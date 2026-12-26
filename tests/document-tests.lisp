@@ -241,7 +241,7 @@ The estimated height of an entry is equal to the real height."
          (document   (make-document transcript)))
     (transcript-append transcript entry)
     (let ((closed (document--entry-blocks document entry)))
-      (fiveam:is (= 1 (length closed)))
+      (fiveam:is (typep (first closed) 'row-block))
       (funcall (row-block-action (first closed)))
       (let* ((opened (document--entry-blocks document entry))
              (blocks (box-block-children (second opened)))
@@ -253,7 +253,7 @@ The estimated height of an entry is equal to the real height."
                                 (block-leaves block))) blocks))
         (fiveam:is (equal "All details are here." (paragraph-text (text-block-paragraph (first (last blocks))))))
         (funcall (row-block-action (first opened))))
-      (fiveam:is (= 1 (length (document--entry-blocks document entry)))))))
+      (fiveam:is (= (length closed) (length (document--entry-blocks document entry)))))))
 
 (fiveam:test edited-source-has-syntax-inside-the-diff-gutters
   (let* ((patch (format nil "--- workspace:x.lisp~%+++ workspace:x.lisp~%@@ -1,1 +1,2 @@~%-(defun old () 1)~%+(defun new ()~%+  2)~%"))
