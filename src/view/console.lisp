@@ -489,27 +489,31 @@ here."
          (small  (text-style ':small))
          (bold   (text-style ':small :face ':serif-bold))
          (height *console-row-height*)
-         ;; Put the times in a column of their own if any message has a time.
-         (indent (if (some #'entry-time (digest-messages digest)) 50 2)))
+         (clocks (mapcar (lambda (entry) (when (entry-time entry) (entries--clock (entry-time entry))))
+                         (digest-messages digest)))
+         ;; Put the times in a column wide enough for their dates.
+         (indent (reduce #'max clocks :initial-value 2
+                         :key                        (lambda (clock) (if clock (+ 8 (text-width clock meta)) 2)))))
     (loop for entry in (digest-messages digest)
+          for clock in clocks
           for row-y from y by height
           do (when (and (< row-y *paint-bottom*) (> (+ row-y height) *paint-top*))
                (let ((identifier (list ':console-message (entry-identifier entry)))
                      (message    entry)
                      (top        row-y))
                  (flet ((content ()
-                          (when (entry-time message)
-                            (paint-text-in (entries--clock (entry-time message)) meta
+                         (when clock
+                           (paint-text-in clock meta
                                            :x      (+ x 2)
                                            :y      top
-                                           :width  44
+                                          :width   (max 0 (- indent 6))
                                            :height height))
-                          (paint-text-in (console--message-line message)
-                                         (if (typep message 'assistant-entry) bold small)
-                                        :x      (+ x indent)
-                                        :y      top
-                                        :width  (max 0 (- width indent 6))
-                                        :height height)))
+                         (paint-text-in (console--message-line message)
+                                        (if (typep message 'assistant-entry) bold small)
+                                       :x      (+ x indent)
+                                       :y      top
+                                       :width  (max 0 (- width indent 6))
+                                       :height height)))
                    (if (stage-hot-p stage identifier)
                        (with-inversion (x top width height)
                          (content))

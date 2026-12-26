@@ -87,12 +87,14 @@ A NIL address refers to the current channel.")
      (multiple-value-bind (minutes rest) (floor (round seconds) 60)
        (format nil "~Dm ~2,'0Ds" minutes rest)))))
 
-(-> entries--clock (integer) string)
-(defun entries--clock (universal-time)
-  "Return the local hour and minute of UNIVERSAL-TIME."
-  (multiple-value-bind (second minute hour) (decode-universal-time universal-time)
+(-> entries--clock (integer &key (:now integer)) string)
+(defun entries--clock (universal-time &key (now (get-universal-time)))
+  "Return the local time of UNIVERSAL-TIME, with its date unless it is less than 24 hours before NOW."
+  (multiple-value-bind (second minute hour day month year) (decode-universal-time universal-time)
     (declare (ignore second))
-    (format nil "~2,'0D:~2,'0D" hour minute)))
+    (if (and (<= universal-time now) (< (- now universal-time) 86400))
+        (format nil "~2,'0D:~2,'0D" hour minute)
+        (format nil "~4,'0D-~2,'0D-~2,'0D ~2,'0D:~2,'0D" year month day hour minute))))
 
 
 ;;;; -- Messages --
@@ -153,7 +155,7 @@ The text is Markdown, and the line breaks in it are kept."
     :initform      ':left
     :reader        entry-footer-block-align
     :type          (member :left :right)
-    :documentation "The side at which the timestamp and copy icon are drawn."))
+    :documentation "The alignment of the timestamp."))
   (:documentation "A small timestamp and copy icon beneath a message or answer."))
 
 (defmethod block-layout ((block entry-footer-block) width)
@@ -162,20 +164,16 @@ The text is Markdown, and the line breaks in it are kept."
   24)
 
 (defmethod block-paint ((block entry-footer-block) x y)
-  "Draw the recorded time and an unframed copy icon."
+  "Draw the recorded time and a right-aligned copy icon."
   (let* ((entry   (entry-footer-block-entry block))
          (style   (text-style ':meta))
          (clock   (if (entry-time entry) (entries--clock (entry-time entry)) ""))
-         (clock-w (text-width clock style))
          (copy-w  (min 24 (block-width block)))
-         (width   (+ clock-w (if (plusp clock-w) 8 0) copy-w))
-         (left    (if (eq (entry-footer-block-align block) ':right)
-                      (+ x (max 0 (- (block-width block) width)))
-                      x))
-         (copy-x  (+ left (- width copy-w)))
+         (copy-x  (+ x (- (block-width block) copy-w)))
+         (clock-w (max 0 (- copy-x x 8)))
          (copy-id (list ':copy-entry (entry-identifier entry)))
          (hot-p   (and *paint-stage* (stage-hot-p *paint-stage* copy-id))))
-    (paint-text-in clock style :x left :y y :width clock-w :height 24)
+    (paint-text-in clock style :x x :y y :width clock-w :height 24 :align (entry-footer-block-align block))
     (flet ((icon ()
              (paint-frame (+ copy-x 6) (+ y 5) :width 9 :height 10)
              (paint-fill (+ copy-x 9) (+ y 8) :width 9 :height 10 :color (ground-color))

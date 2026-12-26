@@ -8,6 +8,16 @@
 
 (fiveam:in-suite document)
 
+(fiveam:test message-times-include-dates-after-24-hours
+  "Test that message times include their date at 24 hours, including across a year boundary."
+  (let ((time (encode-universal-time 0 59 23 31 12 2025)))
+    (loop for (age expected) in '((0 "23:59")
+                                  (86399 "23:59")
+                                  (86400 "2025-12-31 23:59")
+                                  (172800 "2025-12-31 23:59")
+                                  (-60 "2025-12-31 23:59"))
+          do (fiveam:is (equal expected (entries--clock time :now (+ time age)))))))
+
 (fiveam:test structured-native-notice-blocks
   "Test that structured notices retain block content, inline actions and selectable cells."
   (let* ((inserted                nil)
