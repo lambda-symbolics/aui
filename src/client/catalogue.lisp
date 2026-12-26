@@ -172,8 +172,7 @@ The server provides display depth and durable parentage independently."
                                      (gethash key (catalogue-view-folds view)
                                               (if (eq (getf fields :kind) ':workspace)
                                                   first-workspace-p
-                                                  (or (getf fields :current-p)
-                                                      (catalogue-row-contains-current-p row)))))))
+                                                  (catalogue-row-contains-current-p row))))))
                  (push (if children
                            (list* :children-p t :open-p open-p :hidden (unless open-p (catalogue-row-nested row)) fields)
                            fields)
