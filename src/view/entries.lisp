@@ -133,6 +133,63 @@ The text is Markdown, and the line breaks in it are kept."
                  (block-margin-bottom (first (last blocks))) 0))
          blocks)))))
 
+(defclass entry-footer-block (flow-block)
+  ((entry
+    :initarg       :entry
+    :reader        entry-footer-block-entry
+    :type          entry
+    :documentation "The message or answer above the footer.")
+   (copy-action
+    :initarg       :copy-action
+    :reader        entry-footer-block-copy-action
+    :type          function
+    :documentation "The action that copies the original text.")
+   (align
+    :initarg       :align
+    :initform      ':left
+    :reader        entry-footer-block-align
+    :type          (member :left :right)
+    :documentation "The side at which the timestamp and copy icon are drawn."))
+  (:documentation "A small timestamp and copy icon beneath a message or answer."))
+
+(defmethod block-layout ((block entry-footer-block) width)
+  "Return the height of the timestamp and copy control."
+  (declare (ignore width))
+  24)
+
+(defmethod block-paint ((block entry-footer-block) x y)
+  "Draw the recorded time and an unframed copy icon."
+  (let* ((entry   (entry-footer-block-entry block))
+         (style   (text-style ':meta))
+         (clock   (if (entry-time entry) (entries--clock (entry-time entry)) ""))
+         (clock-w (text-width clock style))
+         (copy-w  (min 24 (block-width block)))
+         (width   (+ clock-w (if (plusp clock-w) 8 0) copy-w))
+         (left    (if (eq (entry-footer-block-align block) ':right)
+                      (+ x (max 0 (- (block-width block) width)))
+                      x))
+         (copy-x  (+ left (- width copy-w)))
+         (copy-id (list ':copy-entry (entry-identifier entry)))
+         (hot-p   (and *paint-stage* (stage-hot-p *paint-stage* copy-id))))
+    (paint-text-in clock style :x left :y y :width clock-w :height 24)
+    (flet ((icon ()
+             (paint-frame (+ copy-x 6) (+ y 5) :width 9 :height 10)
+             (paint-fill (+ copy-x 9) (+ y 8) :width 9 :height 10 :color (ground-color))
+             (paint-frame (+ copy-x 9) (+ y 8) :width 9 :height 10)))
+      (if hot-p
+          (with-inversion (copy-x y copy-w 24)
+            (icon))
+          (icon)))
+    (when *paint-stage*
+      (stage-region *paint-stage* copy-id
+                    :x       copy-x
+                    :y       y
+                    :width   copy-w
+                    :height  24
+                    :action  (entry-footer-block-copy-action block)
+                    :tooltip "Copy raw text")))
+  nil)
+
 (-> entries--participant-blocks (user-entry function) list)
 (defun entries--participant-blocks (entry toggle)
   "Return a closed message row with the sender and a preview. Open messages contain the full Markdown body."
@@ -159,11 +216,14 @@ The text is Markdown, and the line breaks in it are kept."
                                                         (list (make-span (format nil "  ~A" (entries--one-line (user-entry-text entry))) nil)))
                                     :style      (text-style ':label)
                                     :action     toggle :margin-top 12 :margin-bottom 6)))
-    (cons row
-          (when expanded-p
-            (list (make-instance 'box-block
-                                 :frame-p nil :padding-x 28 :padding-y 4 :margin-bottom 12
-                                 :children (entries--message-body entry)))))))
+    (append (list row)
+            (when expanded-p
+              (list (make-instance 'box-block
+                                   :frame-p nil :padding-x 28 :padding-y 4 :margin-bottom 4
+                                   :children (entries--message-body entry))))
+            (list (make-instance 'entry-footer-block
+                                 :entry entry :margin-bottom 12
+                                 :copy-action (lambda () (lightfast:copy-text (user-entry-text entry))))))))
 
 (defmethod entry-blocks ((entry user-entry) toggle)
   "Draw personal messages at the right and messages from other participants as collapsible rows."
@@ -176,7 +236,10 @@ The text is Markdown, and the line breaks in it are kept."
                            :padding-x     16
                            :padding-y     10
                            :margin-top    22
-                           :margin-bottom 22))))
+                           :margin-bottom 4)
+            (make-instance 'entry-footer-block
+                           :entry entry :align ':right :margin-bottom 16
+                           :copy-action (lambda () (lightfast:copy-text (user-entry-text entry)))))))
 
 (defvar *answers-under-way* (make-hash-table :test #'eq :weakness ':key)
   "A table of the answers that are still streaming. The value for each answer is (END . BLOCKS).
@@ -209,7 +272,10 @@ after the settled part is typeset again."
       (setf (block-margin-top (first blocks)) (max 8 (block-margin-top (first blocks)))))
     (cons (make-text-block (spans (or (assistant-entry-author entry) "agent"))
                            :style (text-style ':heading-2) :margin-top 16 :margin-bottom 4)
-          blocks)))
+          (append blocks
+                  (list (make-instance 'entry-footer-block
+                                       :entry entry :margin-top 2 :margin-bottom 8
+                                       :copy-action (lambda () (lightfast:copy-text (assistant-entry-text entry)))))))))
 
 (-> entries--reasoning-preview (string) string)
 (defun entries--reasoning-preview (text)
