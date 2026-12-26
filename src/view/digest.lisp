@@ -141,13 +141,6 @@ The digest is read again if the transcript revision, activity or folder changes.
 
 ;;;; -- File List --
 
-(-> files-linked (workbench) list)
-(defun files-linked (workbench)
-  "Return a list of the local files that the agent changed, linked or named in the shown conversation.
-
-The last touched file comes first, and each file is in the list once."
-  (mapcar #'first (digest-files (workbench-digest workbench))))
-
 (-> file-place (pathname string) string)
 (defun file-place (file root)
   "Return the folder of FILE as a short, readable path.
@@ -160,23 +153,3 @@ ROOT, the path is empty."
     (if (uiop:string-prefix-p root folder)
         (string-right-trim "/" (subseq folder (length root)))
         (short-directory folder))))
-
-(-> files-show (workbench) null)
-(defun files-show (workbench)
-  "Show a list of the files that the agent changed, linked or named in the shown conversation. Open the chosen file."
-  (let* ((digest (workbench-digest workbench))
-         (files  (digest-files digest))
-         (root   (digest-root digest)))
-    (if (null files)
-        (workbench-show-panel workbench "Files"
-                              (panel--empty "No local files were changed or linked in this conversation yet."))
-        (workbench-pick workbench
-                        (loop for (file . changed-p) in files
-                              collect (make-choice :label  (file-namestring file)
-                                                   :detail (format nil "~:[~;changed  ~]~A" changed-p
-                                                                   (file-place file root))
-                                                   :value  (uiop:native-namestring file)))
-                        (lambda (name)
-                          (workbench-open-link workbench name))
-                        :title "Files")))
-  nil)

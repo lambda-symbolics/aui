@@ -33,7 +33,7 @@
       (exercise-expect "the window has a region for every control"
                        (every (lambda (identifier) (exercise--region workbench identifier))
                               '(:new-channel :delete-channel :model :effort :mode :attach :stop :channel-menu
-                                :open-settings :open-files :open-commands :header-directory :document)))
+                                 :open-settings :open-commands :header-directory :document)))
       (exercise-expect "the channel list is docked in a wide window"
                        (exercise--region workbench '(:channel "B2Qweni")))
       ;; Scrolling.
@@ -295,8 +295,6 @@
                                   (make-instance 'assistant-entry
                                                  :text (format nil "See [the notes](notes%20on%20fonts.md#L3), `~A:12`, the notes [again](notes%20on%20fonts.md), `make` and [the site](https://www.fltk.org)."
                                                                (uiop:native-namestring plan))))
-               (exercise-expect "the files linked or named in an answer are found in the folder of the channel, once each, and the file named last is first"
-                                (equal (list (truename file) (truename plan)) (files-linked workbench)))
                ;; A file changed by a tool is marked in the console.
                (transcript-append transcript
                                   (make-instance 'tool-entry
@@ -314,15 +312,7 @@
                (exercise--draw workbench)
                (exercise-expect "a link to a web page is treated as a web link"
                                 (and (link-web-p "https://www.fltk.org")
-                                     (null (link-file "https://www.fltk.org" (namestring directory)))))
-               (exercise--draw workbench)
-               (exercise--click workbench ':open-files)
-               (exercise-expect "clicking the files button opens a list of the files linked by the agent"
-                                (and (workbench-overlay workbench)
-                                     (equal '("plan.md" "notes on fonts.md")
-                                            (mapcar #'choice-label
-                                                    (overlay-choices (workbench-overlay workbench))))))
-               (workbench-show-overlay workbench nil))
+                                     (null (link-file "https://www.fltk.org" (namestring directory))))))
           (setf (getf (workbench-status workbench) :cwd) "/home/you/lightfast/")
           (uiop:delete-directory-tree directory :validate (lambda (checked)
                                                             (search "aui-exercise-" (namestring checked))))))

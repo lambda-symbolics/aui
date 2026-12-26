@@ -12,9 +12,6 @@
 (defparameter *console-section-gap* 12
   "The space above the name of each console part.")
 
-(defparameter *console-files-shown* 10
-  "The largest number of files listed in the console. The rest are counted in a last row.")
-
 (defparameter *console-children-shown* 8
   "The largest number of child channels listed in the console. The rest are counted in a last row.")
 
@@ -200,7 +197,7 @@ here."
       (:children
        (* *console-row-height* (console--rows (length (console-view-children view)) *console-children-shown*)))
       (:files
-       (* *console-row-height* (console--rows (length (digest-files digest)) *console-files-shown*)))
+         (* *console-row-height* (length (digest-files digest))))
       (:messages
        (* *console-row-height* (length (digest-messages digest)))))))
 
@@ -452,23 +449,16 @@ here."
 
 (-> console--paint-files (workbench stage digest &key (:x integer) (:y integer) (:width integer)) null)
 (defun console--paint-files (workbench stage digest &key x y width)
-  "Draw the files in DIGEST, the most recently touched file first. The files left out are counted in a last row. A click on that row shows all files."
-  (let* ((files  (digest-files digest))
-         (hidden (- (length files) *console-files-shown*)))
-    (loop for (file . changed-p) in (subseq files 0 (min *console-files-shown* (length files)))
-          for row-y from y by *console-row-height*
-          do (when (and (< row-y *paint-bottom*) (> (+ row-y *console-row-height*) *paint-top*))
-               (console--paint-file workbench stage file
-                                    :x         x
-                                    :y         row-y
-                                    :width     width
-                                    :place     (file-place file (digest-root digest))
-                                    :changed-p changed-p)))
-    (console--paint-more stage ':console-more-files hidden
-                         :x      x
-                         :y      (+ y (* *console-row-height* *console-files-shown*))
-                         :width  width
-                         :action (lambda () (files-show workbench))))
+  "Draw all files in DIGEST, with the most recently touched file first."
+  (loop for (file . changed-p) in (digest-files digest)
+        for row-y from y by *console-row-height*
+        do (when (and (< row-y *paint-bottom*) (> (+ row-y *console-row-height*) *paint-top*))
+             (console--paint-file workbench stage file
+                                  :x         x
+                                  :y         row-y
+                                  :width     width
+                                  :place     (file-place file (digest-root digest))
+                                  :changed-p changed-p)))
   nil)
 
 (-> console--message-line ((or user-entry assistant-entry)) string)

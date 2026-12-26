@@ -131,11 +131,7 @@
               (item "Sign in to a model provider…"
                     (lambda () (chrome--sign-in workbench)))
               (item "Stop the world server…"
-                    (lambda () (chrome--confirm-stop-server workbench)))
-              (item "Copy the channel identifier"
-                    (lambda ()
-                      (when (workbench-channel workbench)
-                        (lightfast:copy-text (workbench-channel workbench)))))))
+                      (lambda () (chrome--confirm-stop-server workbench)))))
        :x x
        :y y)))
   nil)
@@ -197,7 +193,7 @@ on the region asks for another folder."
                (:band-p boolean))
     null)
 (defun header-paint (workbench stage &key x y width sidebar-toggle-p (band-p t))
-  "Draw the header. It contains the title of the channel, a line with the name of the agent, the identifier and the folder of the channel, and the buttons for the settings, the linked files, the commands and the menu of the channel.
+  "Draw the header with the channel title, agent, identifier, folder, settings, commands and channel menu.
 
 If BAND-P is true, a band of dither is drawn under the header."
   (let* ((left  (+ x 24 (if sidebar-toggle-p 38 0)))
@@ -233,10 +229,6 @@ If BAND-P is true, a band of dither is drawn under the header."
       (button ':open-commands ':slash
               (lambda () (workbench-show-overlay workbench ':commands))
               "Commands (Ctrl+K)")
-      (when (workbench-channel workbench)
-        (button ':open-files ':page
-                (lambda () (files-show workbench))
-                "Files linked in this conversation"))
       (button ':open-settings ':sliders
               (lambda () (workbench-show-overlay workbench ':settings))
               "Settings (Ctrl+,)")
