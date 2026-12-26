@@ -154,14 +154,15 @@ Channels in open and closed groups are searched."
      (paint-mark ':ring x y :size 12)))
   nil)
 
-(-> sidebar--paint-count-badge (integer &key (:right integer) (:y integer) (:height integer)) integer)
-(defun sidebar--paint-count-badge (count &key (right 0) (y 0) (height 18))
-  "Draw COUNT in a two-digit-wide badge and return its width. Use infinity above 99."
-  (paint-badge (if (> count 99) "∞" (princ-to-string count))
+(-> sidebar--paint-count-badge
+    (integer &key (:right integer) (:y integer) (:height integer) (:digits (integer 1 *))) integer)
+(defun sidebar--paint-count-badge (count &key (right 0) (y 0) (height 18) (digits 2))
+  "Draw COUNT in a DIGITS-wide badge and return the width. Use infinity if the count does not fit."
+  (paint-badge (if (>= count (expt 10 digits)) "∞" (princ-to-string count))
                :right  right
                :y      y
                :height height
-               :width  (+ 10 (text-width "99" (text-style ':meta-bold)))))
+               :width  (+ 10 (text-width (make-string digits :initial-element #\9) (text-style ':meta-bold)))))
 
 (-> sidebar--paint-channel (workbench stage list &key (:x integer) (:y integer) (:width integer)) null)
 (defun sidebar--paint-channel (workbench stage entry &key x y width)
@@ -223,26 +224,27 @@ Channels in open and closed groups are searched."
 (-> sidebar--paint-workspace (workbench stage list &key (:x integer) (:y integer) (:width integer)) null)
 (defun sidebar--paint-workspace (workbench stage entry &key x y width)
   "Draw a workspace heading. The heading contains the open or closed mark, the name, the path and, if it is closed, the count of hidden channels."
-  (let* ((key    (getf entry :key))
-         (region (list ':workspace key))
-         (height *sidebar-row-height*)
-         (bold   (text-style ':meta-bold))
-         (meta   (text-style ':meta))
-         (hot-p  (stage-hot-p stage region))
-         (left   (+ x (sidebar--indent entry))))
+  (let* ((key         (getf entry :key))
+         (region      (list ':workspace key))
+         (height      *sidebar-row-height*)
+         (bold        (text-style ':meta-bold))
+         (meta        (text-style ':meta))
+         (hot-p       (stage-hot-p stage region))
+         (left        (+ x (sidebar--indent entry)))
+         (count-width (+ 10 (text-width "999" bold)))
+         (name-x      (+ left 28 count-width 8)))
     (flet ((content ()
              (paint-mark (if (getf entry :open-p) ':open ':closed) (+ left 12) (+ y (floor (- height 10) 2))
                          :size 10)
+             (when (and (not (getf entry :open-p)) (getf entry :hidden))
+               (sidebar--paint-count-badge (getf entry :hidden)
+                                          :right (+ left 28 count-width)
+                                          :y y :height height :digits 3))
              (let* ((right (- (+ x width) 10))
-                    (end   (paint-text (text-fit (or (getf entry :name) "") bold (- width 60 (- left x)))
-                                       (+ left 28)
+                    (end   (paint-text (text-fit (or (getf entry :name) "") bold (max 0 (- right name-x)))
+                                       name-x
                                        (+ y (floor (- height (text-style-line-height bold)) 2) (text-baseline bold))
                                        :style bold)))
-               (when (and (not (getf entry :open-p)) (getf entry :hidden))
-                 (decf right (+ 6 (sidebar--paint-count-badge (getf entry :hidden)
-                                                           :right  right
-                                                           :y      y
-                                                           :height height))))
                (when (> (- right end) 60)
                  (paint-text-in (text-fit-tail (or (getf entry :path) "") meta (- right end 12)) meta
                                 :x      (+ end 12)
