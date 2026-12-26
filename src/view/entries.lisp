@@ -102,18 +102,22 @@ A NIL address refers to the current channel.")
 
 If it is NIL, messages and notices do not lead to the channel they came from.")
 
+(defvar *entry-image-preview* nil
+  "A function that returns a local pathname, failure report and retry action for an image descriptor, or NIL.")
+
 (-> entries--image-attachment-blocks (user-entry) list)
 (defun entries--image-attachment-blocks (entry)
-  "Return a visible tile for each image descriptor in ENTRY without resolving artifact names as local paths."
+  "Return image previews or loading and retry controls for the attachments of ENTRY."
   (loop for image in (user-entry-image-attachments entry)
-        for index from 1
-        collect (make-instance 'box-block
-                               :padding-x 10 :padding-y 6 :margin-bottom 8
-                               :children (list (make-text-block
-                                                (spans (format nil "Image ~D · ~A · ~D × ~D"
-                                                               index (getf image :mime)
-                                                               (getf image :width) (getf image :height)))
-                                                :style (text-style ':label :color *blue*))))))
+        for preview = (when *entry-image-preview* (funcall *entry-image-preview* image))
+        for pathname = (getf preview :pathname)
+        collect (if pathname
+                    (make-instance 'image-block :pathname pathname :margin-bottom 8)
+                    (make-text-block
+                     (list (make-span (if (getf preview :report) "Image unavailable. Retry" "Loading image…")
+                                      (text-style ':label :color (if (getf preview :report) *red* *blue*))
+                                      :link (getf preview :retry)))
+                     :margin-bottom 8))))
 
 (-> entries--message-body (user-entry) list)
 (defun entries--message-body (entry)

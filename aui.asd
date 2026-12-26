@@ -34,6 +34,9 @@
   :license     "COLL-Attribution"
   :depends-on  (#:aui/toolkit
                 #:autolith
+                #:babel
+                #:cl-base64
+                #:ironclad
                 #:clinedi
                 #:clingon
                 #:colorlisp
@@ -68,6 +71,7 @@
        (:file "workspace")
        (:file "highlight")
        (:file "session")
+       (:file "images")
        (:file "facts")
        (:file "launch")))
      (:module "view"
@@ -83,6 +87,7 @@
        (:file "tool-mcp")
        (:file "document")
        (:file "workbench")
+       (:file "images")
        (:file "files")
        (:file "digest")
        (:file "overlay")

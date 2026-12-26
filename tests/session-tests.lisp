@@ -8,6 +8,33 @@
 
 (fiveam:in-suite session)
 
+(fiveam:test image-chunks-enforce-identity-and-progress
+  (test-call-with-session
+   (lambda (session subscription queue)
+     (declare (ignore subscription queue))
+     (let* ((original (symbol-function 'session--call))
+            (image    '(:id "image" :mime "image/png"))
+            (valid    '(:image-id "image" :mime "image/png" :size 3 :offset 0
+                        :content "AQID" :next-offset 3 :eof-p t))
+            (reply    valid))
+       (unwind-protect
+            (progn
+              (setf (symbol-function 'session--call)
+                    (lambda (session command arguments)
+                      (declare (ignore session command arguments))
+                      reply))
+              (multiple-value-bind (bytes next eof-p size) (session--image-chunk session image 0)
+                (fiveam:is (equalp #(1 2 3) bytes))
+                (fiveam:is (equal '(3 t 3) (list next eof-p size))))
+              (dolist (change '((:image-id "other") (:mime "image/jpeg") (:size 2)
+                                (:offset 1) (:next-offset 0) (:eof-p nil) (:content "AQ!D")))
+                (setf reply (copy-list valid)
+                      (getf reply (first change)) (second change))
+                (fiveam:signals client-error (session--image-chunk session image 0)))
+              (setf reply valid)
+              (fiveam:signals client-error (session--image-chunk session image 0 :size 4)))
+         (setf (symbol-function 'session--call) original))))))
+
 (-> test-call-with-session (function) t)
 (defun test-call-with-session (function)
   "Call FUNCTION with a disconnected session, its subscription and its event queue."

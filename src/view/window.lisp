@@ -723,6 +723,8 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
           *notice-insert-handler*      (lambda (text)
                                         (composer--insert workbench (composer--caret workbench) text)
                                         (window-focus-composer workbench))
+          *entry-image-preview*        (lambda (image)
+                                         (workbench-image-preview workbench image))
           *entry-channel-opener*       (lambda (identifier)
                                          (workbench-open workbench :channel identifier))
           *entry-channel-labeler*      (lambda (identifier)

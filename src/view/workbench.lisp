@@ -50,6 +50,11 @@
     :accessor      workbench-transcript
     :type          transcript
     :documentation "The history of the channel shown.")
+   (image-previews
+    :initform      (make-hash-table :test #'equal)
+    :reader        workbench--image-previews
+    :type          hash-table
+    :documentation "The loading state, cached pathname or failure of each image in the channel shown.")
    (projector
     :initform      nil
     :accessor      workbench-projector
@@ -486,6 +491,7 @@ goal comes from the newest goal record seen in the history and in live events."
   "Clear the state of the channel shown and start an empty transcript."
   (workbench--stop-compacting workbench)
   (images-forget)
+  (clrhash (workbench--image-previews workbench))
   (let ((transcript (make-transcript)))
     (setf (workbench-transcript workbench)    transcript
           (workbench-projector workbench)     (make-projector transcript)
@@ -1290,6 +1296,8 @@ composer until the agent takes it up."
     (when (stringp request)
       (workbench--refreshed workbench request))
     (cond
+      ((and (consp request) (eq (first request) ':image-preview))
+       (workbench--image-result workbench event))
       ((and (consp request) (eq (first request) ':resolve-deletion))
        (workbench--offer-deletion workbench event))
       ((and (consp request) (eq (first request) ':delete-channel))
