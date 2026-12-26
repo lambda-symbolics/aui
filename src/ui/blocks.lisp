@@ -740,12 +740,20 @@ least recently used images are released."
             (+ drawn-height 2))))))
 
 (defmethod block-paint ((block image-block) x y)
-  "Draw the image in a hairline frame. If the image cannot be shown, draw the file name."
+  "Draw a clickable image in a hairline frame. If the image cannot be shown, draw the file name."
   (let* ((extent (image-block--extent block))
          (image  (and extent (image-handle (image-block-pathname block)))))
     (if image
-        (progn
+        (let* ((width  (+ (first extent) 2))
+               (height (+ (rest extent) 2))
+               (top    (max y *paint-top*))
+               (bottom (min (+ y height) *paint-bottom*)))
           (lightfast:draw-image image (1+ x) (1+ y) :width (first extent) :height (rest extent))
-          (paint-frame x y :width (+ (first extent) 2) :height (+ (rest extent) 2)))
+          (paint-frame x y :width width :height height)
+          (when (and *paint-stage* (< top bottom))
+            (stage-region *paint-stage* (list ':image block)
+                          :x x :y top :width width :height (- bottom top)
+                          :action  (lambda () (open-link (image-block-pathname block)))
+                          :tooltip "Open image")))
         (paint-text (format nil "[~A]" (file-namestring (image-block-pathname block))) x (+ y (text-baseline (text-style ':meta)))
                     :style (text-style ':meta)))))
