@@ -36,17 +36,6 @@
                       (equal (getf participant :residence) channel))
               do (return (getf participant :name))))))
 
-(-> chrome--other-agents (workbench) list)
-(defun chrome--other-agents (workbench)
-  "Return the names of the agents that reside outside the channel shown, including parked agents."
-  (unless (workbench-demo-p workbench)
-    (let ((channel (workbench-channel workbench)))
-      (loop for participant in (workbench-participants workbench)
-            when (and (eq (getf participant :kind) ':agent)
-                      (not (equal (getf participant :residence) channel))
-                      (stringp (getf participant :name)))
-              collect (getf participant :name)))))
-
 (-> chrome--sign-in-to (workbench string) null)
 (defun chrome--sign-in-to (workbench name)
   "Sign in to the provider NAME. Ask for an API key if the provider uses one. Otherwise, open the sign-in page in the browser and show a panel about it while Autolith waits for the login."
@@ -103,27 +92,6 @@
                     :title "Sign in to a provider"))
   nil)
 
-(-> chrome--move-agent-here (workbench) null)
-(defun chrome--move-agent-here (workbench)
-  "Show the agents that reside outside the channel shown, and move the chosen agent into the channel."
-  (let ((channel (workbench-channel workbench)))
-    (workbench-pick
-     workbench
-     (loop for participant in (and (not (workbench-demo-p workbench))
-                                   (workbench-participants workbench))
-           when (and (eq (getf participant :kind) ':agent)
-                     (not (equal (getf participant :residence) channel))
-                     (stringp (getf participant :name)))
-             collect (make-choice :label  (getf participant :name)
-                                  :detail (if (getf participant :residence)
-                                              (format nil "in ~A" (channel-display-name (getf participant :residence)))
-                                              "parked")
-                                  :value  (getf participant :name)))
-     (lambda (name)
-       (workbench-submit workbench (format nil "(move ~S)" name)))
-     :title "Move an agent here"))
-  nil)
-
 (-> chrome--channel-menu (workbench &key (:x integer) (:y integer)) null)
 (defun chrome--channel-menu (workbench &key (x 0) (y 0))
   "Open the menu of the channel shown and of the agent of the channel, with a corner at X, Y."
@@ -159,14 +127,6 @@
                                          (workbench-submit workbench (format nil "(rename ~S)" name))))
                                      :note    "The name of the agent in @mentions."
                                      :initial (or agent "")))))
-        (if agent
-            (list (item "Park the agent"
-                        (lambda () (workbench-submit workbench (format nil "(dismiss ~S)" agent)))))
-            (list (item "Create an agent for this channel"
-                        (lambda () (workbench-submit workbench "(domestic)")))))
-        (when (chrome--other-agents workbench)
-          (list (item "Move an agent here…"
-                      (lambda () (chrome--move-agent-here workbench)))))
         (list (make-choice)
               (item "Sign in to a model provider…"
                     (lambda () (chrome--sign-in workbench)))
