@@ -213,7 +213,9 @@ The text is Markdown, and the line breaks in it are kept."
                                     :title      (append (list sender)
                                                         (when (or recipient origin)
                                                           (list (make-span (if recipient
-                                                                               (format nil " to ~A" recipient)
+                                                                                (format nil " to ~A" (if *entry-channel-labeler*
+                                                                                                         (funcall *entry-channel-labeler* recipient)
+                                                                                                         (channel-display-name recipient)))
                                                                                (format nil " (~A)" (channel-display-name origin)))
                                                                            (text-style ':label))))
                                                         (let ((count (+ (length (user-entry-images entry))
