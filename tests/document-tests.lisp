@@ -48,6 +48,17 @@
     (funcall (span-link link))
     (fiveam:is (equal "(status)" inserted))))
 
+(fiveam:test permission-receipts-use-a-neutral-row
+  "Test that permission confirmations are rendered as compact, neutral rows."
+  (loop for mode in '(:ask :auto :sandboxed :full-access)
+        for kind in '(:notice :output :notice :output)
+        do (let* ((data   (autolith::application--permission-mode-document mode "Command permissions changed."))
+                  (entry  (first (native-transcript-entries (list (list :id "permission" :kind kind :data data)))))
+                  (blocks (entry-blocks entry nil)))
+             (fiveam:is (eq ':quiet (notice-entry-tone entry)))
+             (fiveam:is (= 1 (length blocks)))
+             (fiveam:is (typep (first blocks) 'row-block)))))
+
 (fiveam:test long-reports-open-with-complete-selectable-content
   "Test that long command results and notices expand without losing their text."
   (let* ((text (format nil "Report~%~{~A~%~}" (loop repeat 20 collect "one item")))

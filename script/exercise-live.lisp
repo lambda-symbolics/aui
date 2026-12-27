@@ -447,21 +447,23 @@ not be changed by the exercise."
                              (setf value-p t)))))))))))
   nil)
 
-(-> exercise-live--native-mode (workbench) null)
-(defun exercise-live--native-mode (workbench)
-  "Test that the permission menu changes the native channel mode."
-  (let* ((state (session--call (workbench-session workbench) ':state nil))
-         (modes (append '(:full-access)
-                        (when (member ':sandboxed (getf state :permission-modes))
-                          '(:sandboxed))
-                        '(:ask :auto))))
+(-> exercise-live--native-mode (workbench &key (:modes list)) null)
+(defun exercise-live--native-mode (workbench &key modes)
+  "Test that permission menu clicks change the native channel mode."
+  (let* ((state (unless modes (session--call (workbench-session workbench) ':state nil)))
+         (modes (or modes
+                    (append '(:full-access)
+                            (when (member ':sandboxed (getf state :permission-modes))
+                              '(:sandboxed))
+                            '(:ask :auto)))))
     (dolist (mode modes)
       (exercise--draw workbench)
       (exercise-expect "click the permission chip" (exercise--click workbench ':mode))
-      (let* ((menu   (workbench-overlay workbench))
-             (choice (and menu (find mode (overlay-choices menu) :key #'choice-value))))
-        (exercise-expect (format nil "the permission menu offers ~A" mode) choice)
-        (when choice (overlay-choose workbench choice)))
+      (exercise--draw workbench)
+      (let* ((menu  (workbench-overlay workbench))
+             (index (and menu (position mode (overlay-shown-choices menu) :key #'choice-value))))
+        (exercise-expect (format nil "click the ~A permission menu row" mode)
+                         (and index (exercise--click workbench (list ':choice index)))))
       (exercise-expect (format nil "the selected ~A permission mode appears in channel state" mode)
                        (exercise-live--until workbench
                                              (lambda () (eq (workbench-permission-mode workbench) mode))
@@ -1058,6 +1060,12 @@ not be changed by the exercise."
                                                       (equal "low" (workbench-effort workbench)))
                                                     :seconds 30))
              (exercise-live--native-mode workbench)
+             (exercise-live--type workbench "Check permissions, slowly" #xff0d)
+             (exercise-expect "the permission picker is exercised while the agent works"
+                              (exercise-live--until workbench (lambda () (workbench-working-p workbench))))
+             (exercise-live--native-mode workbench :modes '(:ask :auto))
+             (exercise-expect "the permission test turn finishes"
+                              (exercise-live--until workbench (lambda () (exercise-live--idle-p workbench))))
              ;; The folder of the channel can be changed by the person.
              (let ((folder (namestring (uiop:ensure-directory-pathname (format nil "~A/work/elsewhere" root)))))
                (ensure-directories-exist folder)

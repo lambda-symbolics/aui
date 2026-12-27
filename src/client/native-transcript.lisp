@@ -192,6 +192,24 @@
                   :image-attachments (copy-tree (getf data :images))
                   :recipient (and delivery (getf data :channel-id)) :origin (getf data :source-channel-id) properties))))))
 
+(-> native-transcript--document (list string list) notice-entry)
+(defun native-transcript--document (data text properties)
+  "Return a compact permission receipt or the complete document in DATA."
+  (let* ((blocks  (getf data :blocks))
+         (heading (and (eq (first (first blocks)) ':heading)
+                       (autolith::document-inline-parts (second (first blocks)))))
+         (mode    (and (= 3 (length heading)) (third heading)))
+         (name    (and (consp mode) (eq (getf mode :kind) ':code) (getf mode :text))))
+    (if (and (equal (mapcar #'first blocks) '(:heading :paragraph))
+             (member (getf data :level) '(:info :success))
+             (equal (autolith::document-inline-text (first heading)) "permissions")
+             (equal (second heading) " ")
+             (member name '("ask" "auto" "sandboxed" "full-access") :test #'equal))
+        (apply #'make-instance 'notice-entry :text (format nil "permissions: ~A" (substitute #\Space #\- name))
+               :tone                               ':quiet properties)
+        (apply #'make-instance 'notice-entry :text text :document data
+               :tone (native-transcript--notice-tone data) properties))))
+
 (-> native-transcript--entry (list) (or null entry))
 (defun native-transcript--entry (record)
   "Make an entry from the message, thought, output or notice in RECORD."
@@ -205,8 +223,7 @@
       (:output
        (cond
           ((eq (getf data :format) ':document)
-           (apply #'make-instance 'notice-entry :text text :document data
-                  :tone (native-transcript--notice-tone data) properties))
+           (native-transcript--document data text properties))
          ((member name '("handoff" "no-values" "aborted" "error") :test #'equal)
           (apply #'make-instance 'notice-entry :text text
                  :tone                               (cond
@@ -241,8 +258,7 @@
          ((equal name "tool-schemas")
           (apply #'make-instance 'schemas-entry :names (getf data :names) properties))
          ((eq (getf data :format) ':document)
-          (apply #'make-instance 'notice-entry :text text :document data
-                 :tone (native-transcript--notice-tone data) properties))
+          (native-transcript--document data text properties))
          (t
           (apply #'make-instance 'notice-entry :text text
                  :heading                            (when (equal name "operation") (getf data :label))
