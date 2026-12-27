@@ -449,22 +449,23 @@ not be changed by the exercise."
 
 (-> exercise-live--native-mode (workbench) null)
 (defun exercise-live--native-mode (workbench)
-  "Choose Auto in the permission menu and read it back from native settings."
-  (exercise--draw workbench)
-  (exercise-expect "click the permission chip" (exercise--click workbench ':mode))
-  (let* ((menu (workbench-overlay workbench))
-         (auto (and menu (find ':auto (overlay-choices menu) :key #'choice-value))))
-    (exercise-expect "the permission menu offers Auto" auto)
-    (when auto (overlay-choose workbench auto)))
-  (exercise-expect "the selected permission mode appears in the channel settings"
-                   (exercise-live--until
-                    workbench
-                    (lambda ()
-                      (let ((row (find "permission-mode" (workbench-settings workbench)
-                                       :test #'equal :key (lambda (setting) (portable-get setting "name")))))
-                        (and (eq (workbench-permission-mode workbench) ':auto)
-                             (equal "auto" (portable-get row "value")))))
-                    :seconds 30))
+  "Test that the permission menu changes the native channel mode."
+  (let* ((state (session--call (workbench-session workbench) ':state nil))
+         (modes (append '(:full-access)
+                        (when (member ':sandboxed (getf state :permission-modes))
+                          '(:sandboxed))
+                        '(:ask :auto))))
+    (dolist (mode modes)
+      (exercise--draw workbench)
+      (exercise-expect "click the permission chip" (exercise--click workbench ':mode))
+      (let* ((menu   (workbench-overlay workbench))
+             (choice (and menu (find mode (overlay-choices menu) :key #'choice-value))))
+        (exercise-expect (format nil "the permission menu offers ~A" mode) choice)
+        (when choice (overlay-choose workbench choice)))
+      (exercise-expect (format nil "the selected ~A permission mode appears in channel state" mode)
+                       (exercise-live--until workbench
+                                             (lambda () (eq (workbench-permission-mode workbench) mode))
+                                             :seconds 30))))
   (exercise-live--picture workbench "live-permissions")
   nil)
 

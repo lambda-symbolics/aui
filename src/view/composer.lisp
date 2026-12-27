@@ -346,7 +346,14 @@ missing, for example, if a provider cannot be reached."
                                             :current-p (eq (first mode) current)))
                              *permission-modes*)
                      (lambda (mode)
-                       (workbench-set-setting workbench "permission-mode" (string-downcase mode)))
+                       (workbench-invoke workbench "permissions"
+                                         (case mode
+                                           (:sandboxed
+                                            ':sandbox)
+                                           (:full-access
+                                            ':full)
+                                           (otherwise
+                                            mode))))
                      :title "Permissions"
                      :x     x
                      :y     y))

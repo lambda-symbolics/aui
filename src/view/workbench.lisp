@@ -986,12 +986,13 @@ composer until the agent takes it up."
       (session-answer session approval (or (getf option :action) ':choose) :value (getf option :value ':null))))
   nil)
 
-(-> workbench-invoke (workbench string string &key (:provider (or null string))) null)
+(-> workbench-invoke (workbench string (or string keyword) &key (:provider (or null string))) null)
 (defun workbench-invoke (workbench name input &key provider)
-  "Run NAME with INPUT. For a model selection include the chosen PROVIDER."
+  "Run NAME with the native argument INPUT. For a model selection include the chosen PROVIDER."
   (let ((session (workbench-session workbench)))
     (cond
       ((string-equal name "delete")
+       (check-type input string)
        (workbench-delete-channel workbench (and (plusp (length input)) input)))
       ((and session (workbench-attached-p workbench))
        (session-operation session "_autolith/invoke"
