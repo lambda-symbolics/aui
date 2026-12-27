@@ -224,7 +224,7 @@
     :initform      nil
     :accessor      workbench-attachments
     :type          list
-    :documentation "The namestrings of the images attached to the next message.")
+    :documentation "The namestrings of local files attached to the next message.")
    (overlay
     :initform      nil
     :accessor      workbench-overlay
@@ -550,7 +550,7 @@ goal comes from the newest goal record seen in the history and in live events."
 
 (-> workbench--same-draft-p (workbench list) boolean)
 (defun workbench--same-draft-p (workbench submission)
-  "Return T if SUBMISSION still matches the text and images in the composer."
+  "Return T if SUBMISSION still matches the text and attachments in the composer."
   (and (equal (composer-text workbench) (first submission))
        (equal (workbench-attachments workbench) (second submission))))
 
@@ -908,9 +908,9 @@ TEXT is a Lisp form such as (model). The name is NIL if TEXT is not a form."
   nil)
 
 (-> workbench-submit
-    (workbench string &key (:steer-p boolean) (:queue-p boolean) (:images list) (:start-p boolean) (:first-p boolean)) boolean)
-(defun workbench-submit (workbench text &key steer-p queue-p images start-p first-p)
-  "Send TEXT with IMAGES to the channel. Return T if the composer can be cleared now.
+    (workbench string &key (:steer-p boolean) (:queue-p boolean) (:attachments list) (:start-p boolean) (:first-p boolean)) boolean)
+(defun workbench-submit (workbench text &key steer-p queue-p attachments start-p first-p)
+  "Send TEXT with ATTACHMENTS to the channel. Return T if the composer can be cleared now.
 
 With START-P, submit from the composer, starting a channel from the picker if
 needed. With FIRST-P, send a pending first submission and wait for its receipt.
@@ -921,7 +921,7 @@ composer until the agent takes it up."
   (let ((session (workbench-session workbench))
         (trimmed (string-trim '(#\Space #\Newline #\Tab #\Return) text)))
     (cond
-      ((and (zerop (length trimmed)) (null images))
+      ((and (zerop (length trimmed)) (null attachments))
        nil)
       ((and start-p (workbench--first-submission workbench))
        nil)
@@ -936,7 +936,7 @@ composer until the agent takes it up."
                        (workbench-run-interface-command workbench name)))))
        t)
       ((and start-p (workbench--picker-p workbench))
-       (let ((submission (list text images)))
+       (let ((submission (list text attachments)))
          (if (eq (workbench-attachment workbench) ':opening)
              ;; Wait for the picker startup rather than starting the server twice.
              (setf (workbench--first-submission workbench) submission)
@@ -950,7 +950,7 @@ composer until the agent takes it up."
       (t
        (let ((identifier (format nil "aui-~D-~D" (get-universal-time) (random 1000000))))
          (when first-p
-           (setf (workbench--first-submission workbench) (list text images identifier)))
+           (setf (workbench--first-submission workbench) (list text attachments identifier)))
          (unless (workbench--command-p trimmed)
            (setf (workbench-pending workbench)
                  (append (workbench-pending workbench) (list (list identifier trimmed steer-p t)))))
@@ -961,10 +961,10 @@ composer until the agent takes it up."
              (setf (workbench-history workbench)
                    (subseq history 0 (min (length history) *history-recall-limit*)))))
          (session-submit session trimmed
-                         :images  images
-                         :steer-p steer-p
-                          :source (and queue-p ':queue)
-                         :request (list ':submit identifier))
+                          :attachments attachments
+                         :steer-p      steer-p
+                          :source      (and queue-p ':queue)
+                         :request      (list ':submit identifier))
          (document-scroll-to-end (workbench-document workbench))
          (workbench-redraw workbench)
          t)))))
@@ -1248,7 +1248,7 @@ composer until the agent takes it up."
            (workbench-submit workbench prompt)))
        (let ((submission (workbench--first-submission workbench)))
          (when (and submission (null (third submission)))
-           (workbench-submit workbench (first submission) :images (second submission) :first-p t))))
+            (workbench-submit workbench (first submission) :attachments (second submission) :first-p t))))
       (:failed
        (setf (workbench-attachment workbench) ':failed
              (workbench-progress workbench)   nil

@@ -269,3 +269,63 @@
     (fiveam:is (equal '(4 5 nil 6 6) (mapcar (lambda (fields) (getf fields :revision)) (reverse calls))))
     (fiveam:is (equal '((:kind :home :channel-id "home")) (catalogue-snapshot-topology updated)))
     (fiveam:is (= 3 (getf (first (catalogue-snapshot-statuses updated)) :pending)))))
+
+(fiveam:test attachment-uploads-send-exact-chunks
+  "Test that images and general files transfer exact bytes, including empty files."
+  (test-call-with-session
+   (lambda (session subscription queue)
+     (declare (ignore subscription queue))
+     (let ((original-call (symbol-function 'session--call))
+           (refusal       nil)
+           (calls         nil))
+       (unwind-protect
+            (progn
+              (setf (symbol-function 'session--call)
+                    (lambda (session command fields)
+                      (declare (ignore session))
+                      (fiveam:is (eq ':upload command))
+                      (when refusal (error refusal))
+                      (push fields calls)
+                      '(:resource-id "upload")))
+              (loop for (extension size) in '(("PNG" 3) ("md" 9) ("md" 0) ("bin" 2097155))
+                    do (setf calls nil)
+                       (uiop:with-temporary-file (:stream output :pathname path :type extension
+                                                  :element-type '(unsigned-byte 8))
+                         (write-sequence (make-array size :element-type '(unsigned-byte 8) :initial-element 65) output)
+                         :close-stream
+                         (fiveam:is (equal "upload" (session--upload-file session (namestring path))))
+                         (let* ((chunks (reverse calls))
+                                (first  (first chunks))
+                                (file-p (not (string= extension "PNG"))))
+                           (fiveam:is (equal (file-namestring path) (getf first :name)))
+                           (fiveam:is (eq (and file-p ':file) (getf first :kind)))
+                           (fiveam:is (= (max 1 (ceiling size 2097152)) (length chunks)))
+                           (loop for chunk in chunks
+                                 for offset from 0 by 2097152
+                                 for bytes = (cl-base64:base64-string-to-usb8-array (getf chunk :content))
+                                 do (fiveam:is (= (min 2097152 (- size offset)) (length bytes)))
+                                    (fiveam:is (every (lambda (byte) (= 65 byte)) bytes))
+                                    (fiveam:is (eq (< (+ offset (length bytes)) size) (getf chunk :more-p)))
+                                    (when (plusp offset)
+                                      (fiveam:is (equal '("upload" nil nil) (list (getf chunk :resource-id)
+                                                                               (getf chunk :name) (getf chunk :kind))))
+                                      (fiveam:is (= offset (getf chunk :offset))))))))
+              (loop for (code message details translated-p)
+                      in '((:invalid-arguments "Invalid world request fields." nil t)
+                           (:invalid-arguments "Invalid content." nil nil)
+                           (:invalid-arguments "Invalid world request fields." (:field :content) nil)
+                           (:busy "Invalid world request fields." nil nil)
+                           (:io-error "Disk full." nil nil))
+                    do (setf refusal (make-condition 'autolith-protocol:world-mux-request-error
+                                                     :code code :message message :details details))
+                       (handler-case (session--upload-chunk session nil :new-file-p t)
+                         (client-error (condition)
+                          (fiveam:is (not (null translated-p)))
+                          (fiveam:is (search (princ-to-string refusal) (condition-report condition))))
+                         (autolith-protocol:world-mux-request-error (condition)
+                           (fiveam:is (not translated-p))
+                           (fiveam:is (eq refusal condition))))
+                       (handler-case (session--upload-chunk session nil)
+                         (autolith-protocol:world-mux-request-error (condition)
+                          (fiveam:is (eq refusal condition))))))
+         (setf (symbol-function 'session--call) original-call))))))

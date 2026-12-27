@@ -137,6 +137,16 @@ That is all of it.
                    (and (>= (length text) 17) (string= "Temporary context" text :end2 17))))
                (coerce (if (vectorp messages) messages #()) 'list))))
 
+(-> mock--attachment-path (string) (or null string))
+(defun mock--attachment-path (text)
+  "Read the saved server path from the final attached-file suffix in TEXT."
+  (let ((marker (search "Attached file " text :from-end t))
+        (start  (search "): " text :from-end t)))
+    (when (and marker start (< marker start))
+      (let* ((*read-eval* nil)
+             (path        (read-from-string text nil nil :start (+ start 3))))
+        (and (stringp path) path)))))
+
 (-> mock--stream (stream t) null)
 (defun mock--stream (stream request)
   "Stream an answer to REQUEST on STREAM, as a model would.
@@ -183,6 +193,27 @@ The answer is streamed slowly if the message contains the word slowly."
         ((equal (autolith::json-get last "role") "tool")
          (say "The command ran and printed what you see above.")
          (mock--send-event stream (mock--chunk (autolith::json-object) :finish "stop")))
+        ((search "Read the attached Markdown file" last-user)
+         (let ((name (find-if (lambda (name)
+                               (and (stringp name) (search "resource" name) (search "read" name)))
+                             (mapcar (lambda (tool)
+                                       (autolith::json-get (autolith::json-get tool "function") "name"))
+                                     tools)))
+               (path (some (lambda (message)
+                             (mock--attachment-path (mock--text (autolith::json-get message "content"))))
+                           (reverse spoken))))
+           (say "I will read the uploaded file.")
+           (mock--send-event
+            stream
+            (mock--chunk
+             (autolith::json-object
+              "tool_calls" (vector (autolith::json-object
+                                    "index" 0 "id" "call_attachment" "type" "function"
+                                    "function" (autolith::json-object
+                                                "name" name
+                                                "arguments" (autolith::json-encode
+                                                             (autolith::json-object "uri" path))))))))
+           (mock--send-event stream (mock--chunk (autolith::json-object) :finish "tool_calls"))))
         ;; A turn toward a goal. The answer contains the marker for a met goal.
         (goal-p
          (say (format nil "The bridge builds. ~A" autolith::*application-goal-complete-marker*))
@@ -226,6 +257,7 @@ The answer is streamed slowly if the message contains the word slowly."
                      (autolith::json-object "cached_tokens" (if (search "slowly" last-user) 1024 0))))))
       (mock--send-event stream "[DONE]")
       (mock--send stream (format nil "0~C~C~C~C" #\Return #\Newline #\Return #\Newline))))
+
   nil)
 
 (-> mock--answer (stream) null)
@@ -445,6 +477,63 @@ not be changed by the exercise."
                                       (eq (getf body :format) ':lisp)
                                       (equal (getf body :text) "42"))
                              (setf value-p t)))))))))))
+  nil)
+
+(-> exercise-live--files (workbench string) null)
+(defun exercise-live--files (workbench root)
+  "Upload Markdown, remove the client original, reopen the channel and check an agent read."
+  (let* ((original (concatenate 'string root "client-files/notes.md"))
+         (content  (format nil "# Uploaded notes~%Attachment evidence: glacier-7349~%"))
+         (prompt   "Keep this attached Markdown file")
+         (saved    nil))
+    (ensure-directories-exist original)
+    (with-open-file (stream original :direction ':output :if-exists ':supersede)
+      (write-string content stream))
+    (workbench-invoke workbench "permissions" ':full)
+    (exercise-expect "the attachment exercise can read server files"
+                     (exercise-live--until workbench (lambda () (eq ':full-access (workbench-permission-mode workbench)))))
+    (setf (workbench-attachments workbench) (list original)
+          (composer-text workbench) prompt)
+    (exercise-live--picture workbench "live-file-draft")
+    (composer-send workbench)
+    (exercise-expect
+     "the uploaded file has a server path in ordinary message text"
+     (exercise-live--until
+      workbench
+      (lambda ()
+        (let ((entry (find-if (lambda (entry) (search prompt (user-entry-text entry)))
+                              (exercise-live--entries workbench 'user-entry))))
+          (when entry (setf saved (mock--attachment-path (user-entry-text entry))))))))
+    (delete-file original)
+    (exercise-expect "the file-upload turn finishes"
+                     (exercise-live--until workbench (lambda () (exercise-live--idle-p workbench))))
+    (let ((valid-p (and saved (uiop:string-prefix-p root saved)
+                        (not (equal saved original))
+                        (equal content (uiop:read-file-string saved)))))
+      (exercise-expect "the saved copy is under the private world and contains the original bytes" valid-p)
+      (unless valid-p (return-from exercise-live--files nil)))
+    (let ((channel (workbench-channel workbench)))
+      (workbench-open workbench :channel channel)
+      (exercise-expect
+       "reopened history includes the saved server path"
+       (exercise-live--until
+        workbench
+        (lambda ()
+          (and (workbench-attached-p workbench)
+               (some (lambda (entry) (equal saved (mock--attachment-path (user-entry-text entry))))
+                     (exercise-live--entries workbench 'user-entry)))))))
+    (exercise-live--type workbench "Read the attached Markdown file" #xff0d)
+    (exercise-expect "the agent reads the saved file after reopen without the client original"
+                     (exercise-live--until
+                      workbench
+                      (lambda ()
+                        (and (exercise-live--idle-p workbench)
+                             (some (lambda (entry)
+                                     (and (equal "resource.read" (tool-entry-name entry))
+                                          (eq ':completed (tool-entry-status entry))
+                                          (search "glacier-7349" (tool-entry-output entry))))
+                                   (exercise-live--entries workbench 'tool-entry))))))
+    (exercise-live--picture workbench "live-file-history"))
   nil)
 
 (-> exercise-live--native-mode (workbench &key (:modes list)) null)
@@ -1215,6 +1304,7 @@ not be changed by the exercise."
                                                               (find peer (world-channel-rows world) :test #'equal
                                                                     :key                                  (lambda (row) (getf row :id)))))
                                                        :seconds 60)))
+             (exercise-live--files workbench root)
              (exercise-live--native-delete workbench)
              ;; The world server was started only for this exercise. It is stopped from the window.
              (workbench-stop-server workbench)

@@ -60,6 +60,10 @@ Choose **Use dark theme** from the channel menu (`…`) to switch colors. Choose
 **Use light theme** to switch back. The choice is saved between runs. Light is
 the default theme.
 
+Use **+** beside the composer to attach files. With a server that supports file
+uploads, you can send Markdown and other files for the agent to read. A copy is
+stored on the server. With older servers, you can attach images.
+
 ## Keys
 
 | Key | Action |

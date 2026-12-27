@@ -204,19 +204,18 @@ follows in the meta ink. A command that needs the terminal says so in amber."
 (defun composer-send (workbench &key (steer-p (workbench-working-p workbench)) queue-p)
   "Send the composer text and attachments. With QUEUE-P, queue the message explicitly."
   (when (workbench-submit workbench (composer-text workbench)
-                          :start-p t
-                          :steer-p steer-p
-                          :queue-p queue-p
-                          :images  (workbench-attachments workbench))
+                          :start-p      t
+                          :steer-p      steer-p
+                          :queue-p      queue-p
+                           :attachments (workbench-attachments workbench))
     (setf (composer-text workbench)         ""
           (workbench-attachments workbench) nil))
   nil)
 
 (-> composer-attach (workbench) null)
 (defun composer-attach (workbench)
-  "Let the person choose image files to send with the next message."
-  (let ((files (lightfast:choose-files :title  "Attach images"
-                                       :filter (format nil "Images~C*.{png,jpg,jpeg,gif,webp}" #\Tab))))
+  "Choose local files to send with the next message."
+  (let ((files (lightfast:choose-files :title "Attach files" :filter "*")))
     (when files
       (setf (workbench-attachments workbench)
             (remove-duplicates (append (workbench-attachments workbench) files) :test #'string=))
@@ -579,15 +578,15 @@ left unused, so that it can open the list of commands."
             do (let ((attached pathname))
                  (incf chip-x
                        (+ 6 (paint-chip stage (list ':attachment attached) (format nil "~A  ×" (file-namestring attached))
-                                        :x       chip-x
-                                        :y       (+ y 8)
-                                        :height  22
-                                        :action  (lambda ()
-                                                   (setf (workbench-attachments workbench)
-                                                         (remove attached (workbench-attachments workbench)
-                                                                 :test #'string=))
-                                                   (workbench-redraw workbench))
-                                        :tooltip "Remove this image"))))))
+                                        :x        chip-x
+                                        :y        (+ y 8)
+                                        :height   22
+                                        :action   (lambda ()
+                                                    (setf (workbench-attachments workbench)
+                                                          (remove attached (workbench-attachments workbench)
+                                                                  :test #'string=))
+                                                    (workbench-redraw workbench))
+                                         :tooltip "Remove this attachment"))))))
     ;; Draw the toolbar, with the attach button and the settings of the next
     ;; turn. All parts of the toolbar are centered on one horizontal line.
     (paint-button stage ':attach ""
@@ -598,7 +597,7 @@ left unused, so that it can open the list of commands."
                   :mark      ':plus
                   :mark-size 12
                   :action    (lambda () (composer-attach workbench))
-                  :tooltip   "Attach images")
+                  :tooltip   "Attach files")
     (incf cursor 36)
     (when ready-p
       (incf cursor (+ 2 (paint-chip stage ':model (or (workbench-model workbench) "model")

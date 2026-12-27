@@ -479,28 +479,51 @@ Requests that wait do not delay other requests."
                                 :name "AUI request")
   nil)
 
-(-> session--upload-image (session string) string)
-(defun session--upload-image (session pathname)
-  "Upload an image in native chunks and return its resource identifier."
-  (with-open-file (stream pathname :element-type '(unsigned-byte 8))
-    (let ((size (file-length stream)))
-      (unless (<= 1 size (* 1024 1024 1024))
-        (error 'client-error :message "The image must be between 1 byte and 1 GiB."))
-      (loop with identifier = nil
-            for offset from 0 below size by (* 2 1024 1024)
-            for count = (min (- size offset) (* 2 1024 1024))
-            for bytes = (make-array count :element-type '(unsigned-byte 8))
-            for more-p = (< (+ offset count) size)
-            do (unless (= count (read-sequence bytes stream))
-                 (error 'client-error :message "The image changed while it was being read."))
-               (let ((result (session--call session ':upload
-                                             (append (list :content (cl-base64:usb8-array-to-base64-string bytes))
-                                                     (when more-p (list :more-p t))
-                                                     (if identifier
-                                                         (list :resource-id identifier :offset offset)
-                                                         (list :name (file-namestring pathname)))))))
-                 (setf identifier (getf result :resource-id)))
-            finally (return identifier)))))
+(-> session--attachment-kind (string) keyword)
+(defun session--attachment-kind (pathname)
+  "Return :IMAGE for supported image extensions and :FILE for other attachments."
+  (if (member (pathname-type pathname) '("png" "jpg" "jpeg" "gif" "webp") :test #'equalp)
+      ':image
+      ':file))
+
+(-> session--upload-chunk (session list &key (:new-file-p boolean)) list)
+(defun session--upload-chunk (session fields &key new-file-p)
+  "Send an upload chunk. Explain unsupported general-file requests from older servers."
+  (handler-case (session--call session ':upload fields)
+    (autolith-protocol:world-mux-request-error (condition)
+      (if (and new-file-p
+               (eq (autolith-protocol:world-mux-request-error-code condition) ':invalid-arguments)
+               (equal (autolith-protocol:world-protocol-error-message condition) "Invalid world request fields.")
+               (null (autolith-protocol:world-mux-request-error-details condition)))
+          (error 'client-error :message (format nil "General file attachments require a newer Autolith server. ~A" condition))
+          (error condition)))))
+
+(-> session--upload-file (session string) string)
+(defun session--upload-file (session pathname)
+  "Upload a local attachment in native chunks and return its resource identifier."
+  (let ((file-p (eq (session--attachment-kind pathname) ':file)))
+    (with-open-file (stream pathname :element-type '(unsigned-byte 8))
+      (let ((size (file-length stream)))
+        (unless (<= (if file-p 0 1) size (* 1024 1024 1024))
+          (error 'client-error :message "The attachment exceeds 1 GiB or is an empty image."))
+        (loop with identifier = nil
+              for offset from 0 below (max 1 size) by (* 2 1024 1024)
+              for count = (min (- size offset) (* 2 1024 1024))
+              for bytes = (make-array count :element-type '(unsigned-byte 8))
+              for more-p = (< (+ offset count) size)
+              do (unless (= count (read-sequence bytes stream))
+                   (error 'client-error :message "The attachment changed while it was being read."))
+                 (let ((result (session--upload-chunk
+                                session
+                                (append (list :content (cl-base64:usb8-array-to-base64-string bytes))
+                                        (when more-p (list :more-p t))
+                                        (if identifier
+                                            (list :resource-id identifier :offset offset)
+                                            (append (list :name (file-namestring pathname))
+                                                    (when file-p (list :kind ':file)))))
+                                :new-file-p (and file-p (null identifier)))))
+                   (setf identifier (getf result :resource-id)))
+              finally (return identifier))))))
 
 (-> session--live-subscription (session) (or null session-subscription))
 (defun session--live-subscription (session)
@@ -616,9 +639,9 @@ Requests that wait do not delay other requests."
     (t
      ':message)))
 
-(-> session-submit (session string &key (:images list) (:steer-p boolean) (:source (or null keyword)) (:request t)) null)
-(defun session-submit (session text &key images steer-p source (request ':submit))
-  "Submit TEXT and local IMAGES in order. SOURCE is :QUEUE for explicit queued input."
+(-> session-submit (session string &key (:attachments list) (:steer-p boolean) (:source (or null keyword)) (:request t)) null)
+(defun session-submit (session text &key attachments steer-p source (request ':submit))
+  "Submit TEXT and local ATTACHMENTS in order. SOURCE is :QUEUE for explicit queued input."
   (session--enqueue
    session
    (lambda ()
@@ -630,8 +653,8 @@ Requests that wait do not delay other requests."
                 (lisp-p        (or (autolith::input-lisp-p text) (autolith::input-async-lisp-p text)))
                 (kind          (session--input-kind text (when lisp-p
                                                           (getf (session--call session ':operations nil) :command-names)))))
-           (when (and images (not (eq kind ':message)))
-             (error 'client-error :message "Lisp input cannot include image attachments."))
+           (when (and attachments (not (eq kind ':message)))
+             (error 'client-error :message "Lisp input cannot include attachments."))
            (values ':ok
                    (case kind
                      (:command
@@ -639,7 +662,7 @@ Requests that wait do not delay other requests."
                      (:lisp
                       (session--call session ':evaluate (list :source text)))
                      (otherwise
-                      (let ((uploads (mapcar (lambda (path) (session--upload-image session path)) images)))
+                       (let ((uploads (mapcar (lambda (path) (session--upload-file session path)) attachments)))
                         (world--call (session-world session) (autolith::channel-subscription-connection subscription)
                                      (lambda ()
                                        (autolith::channel-subscription-submit subscription text
