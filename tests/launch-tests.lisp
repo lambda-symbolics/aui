@@ -141,21 +141,24 @@
                                                    (search "aui-installation-" (namestring directory)))))))
 
 (fiveam:test cached-update-requires-an-active-installation
-  (let* ((root    (uiop:ensure-directory-pathname
-                   (uiop:run-program '("mktemp" "-d") :output '(:string :stripped t))))
-         (version autolith::*autolith-version*)
-         (release (merge-pathnames (format nil "releases/v~A/" version) root))
-         (source  (merge-pathnames "libexec/autolith/" release))
-         (record  (merge-pathnames "RELEASE" release))
-         (program (merge-pathnames "bin/autolith" release)))
+  (let* ((root     (uiop:ensure-directory-pathname
+                    (uiop:run-program '("mktemp" "-d") :output '(:string :stripped t))))
+         (version  autolith::*autolith-version*)
+         (release  (merge-pathnames (format nil "releases/v~A-x86_64-linux/" version) root))
+         (source   (merge-pathnames "libexec/autolith/" release))
+         (record   (merge-pathnames "RELEASE" release))
+         (programs (loop for name in '("autolith" "autolithd")
+                         collect (merge-pathnames (format nil "bin/~A" name) release))))
     (unwind-protect
          (let ((configuration (autolith::configuration-create :config-root root :data-root root :state-root root
                                                              :working-directory root :source-root source
                                                              :durable-p nil)))
            (ensure-directories-exist (merge-pathnames "autolith.asd" source))
-           (ensure-directories-exist program)
-           (with-open-file (stream program :direction ':output)
-             (write-line "launcher" stream))
+           (dolist (program programs)
+             (ensure-directories-exist program)
+             (with-open-file (stream program :direction ':output)
+               (write-line "launcher" stream)))
+           (uiop:run-program (append '("chmod" "+x") (mapcar #'namestring programs)))
            (with-open-file (stream record :direction ':output)
              (format stream "version=~A~%tag=v~A~%commit=~A~%platform=x86_64-linux~%"
                      version version (make-string 40 :initial-element #\1)))
