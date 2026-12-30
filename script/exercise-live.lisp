@@ -151,12 +151,10 @@ That is all of it.
 (defun mock--stream (stream request)
   "Stream an answer to REQUEST on STREAM, as a model would.
 
-Requests without tools come from Autolith itself, for a title or a
-classification. They are answered with *MOCK-TITLE*. A tool result is answered
-with a closing sentence. If a goal is active, the answer contains the marker for
-a met goal. A message that contains the word shell is answered with a call of
-the shell tool. Other messages are answered with a thought and *MOCK-ANSWER*.
-The answer is streamed slowly if the message contains the word slowly."
+Answer requests without tools with *MOCK-TITLE*. For the shell request, look up
+shell tools before running the command. Read attachments with resource.read.
+For other messages, send a thought and *MOCK-ANSWER*. Stream the answer slowly
+if the message contains the word slowly."
   (let* ((tools     (let ((value (autolith::json-get request "tools")))
                       (if (vectorp value) (coerce value 'list) nil)))
          (spoken    (mock--spoken request))
@@ -181,7 +179,13 @@ The answer is streamed slowly if the message contains the word slowly."
     (flet ((say (text &key (member "content") (pause 0.02))
              (dolist (piece (mock--pieces text 14))
                (mock--send-event stream (mock--chunk (autolith::json-object member piece)))
-               (sleep pause))))
+               (sleep pause)))
+
+           (call-tool (id name arguments)
+             (let* ((function (autolith::json-object "name" name "arguments" (autolith::json-encode arguments)))
+                    (call     (autolith::json-object "index" 0 "id" id "type" "function" "function" function)))
+               (mock--send-event stream (mock--chunk (autolith::json-object "tool_calls" (vector call))))
+               (mock--send-event stream (mock--chunk (autolith::json-object) :finish "tool_calls")))))
       (mock--send stream (format nil "HTTP/1.1 200 OK~C~CContent-Type: text/event-stream~C~CTransfer-Encoding: chunked~C~CConnection: close~C~C~C~C"
                                  #\Return #\Newline #\Return #\Newline #\Return #\Newline
                                  #\Return #\Newline #\Return #\Newline))
@@ -190,54 +194,28 @@ The answer is streamed slowly if the message contains the word slowly."
         ((null tools)
          (say *mock-title*)
          (mock--send-event stream (mock--chunk (autolith::json-object) :finish "stop")))
+        ((equal (autolith::json-get last "tool_call_id") "call_learn_shell")
+         (call-tool "call_mock_1" "use"
+                    (autolith::json-object "name" "shell.run"
+                                           "arguments" (autolith::json-object "command" "echo hello from the mock"))))
         ((equal (autolith::json-get last "role") "tool")
          (say "The command ran and printed what you see above.")
          (mock--send-event stream (mock--chunk (autolith::json-object) :finish "stop")))
         ((search "Read the attached Markdown file" last-user)
-         (let ((name (find-if (lambda (name)
-                               (and (stringp name) (search "resource" name) (search "read" name)))
-                             (mapcar (lambda (tool)
-                                       (autolith::json-get (autolith::json-get tool "function") "name"))
-                                     tools)))
-               (path (some (lambda (message)
+         (let ((path (some (lambda (message)
                              (mock--attachment-path (mock--text (autolith::json-get message "content"))))
                            (reverse spoken))))
            (say "I will read the uploaded file.")
-           (mock--send-event
-            stream
-            (mock--chunk
-             (autolith::json-object
-              "tool_calls" (vector (autolith::json-object
-                                    "index" 0 "id" "call_attachment" "type" "function"
-                                    "function" (autolith::json-object
-                                                "name" name
-                                                "arguments" (autolith::json-encode
-                                                             (autolith::json-object "uri" path))))))))
-           (mock--send-event stream (mock--chunk (autolith::json-object) :finish "tool_calls"))))
+           (call-tool "call_attachment" "use"
+                      (autolith::json-object "name" "resource.read"
+                                             "arguments" (autolith::json-object "uri" path)))))
         ;; A turn toward a goal. The answer contains the marker for a met goal.
         (goal-p
          (say (format nil "The bridge builds. ~A" autolith::*application-goal-complete-marker*))
          (mock--send-event stream (mock--chunk (autolith::json-object) :finish "stop")))
         ((search "shell" last-user :test #'char-equal)
-         (let ((name (or (find-if (lambda (name)
-                                    (and (stringp name) (search "shell" name)))
-                                  (mapcar (lambda (tool)
-                                            (autolith::json-get (autolith::json-get tool "function") "name"))
-                                          tools))
-                         "shell_run")))
-           (say "I will run one command to look.")
-           (mock--send-event
-            stream
-            (mock--chunk
-             (autolith::json-object
-              "tool_calls" (vector (autolith::json-object
-                                    "index"    0
-                                    "id"       "call_mock_1"
-                                    "type"     "function"
-                                    "function" (autolith::json-object
-                                                "name"      name
-                                                "arguments" "{\"command\": \"echo hello from the mock\"}"))))))
-           (mock--send-event stream (mock--chunk (autolith::json-object) :finish "tool_calls"))))
+         (say "I will run one command to look.")
+         (call-tool "call_learn_shell" "learn" (autolith::json-object "namespace" "shell")))
         (t
          (say "The person asks about the bridge. I should say what changed and show it."
               :member "reasoning_content")
@@ -1034,6 +1012,9 @@ not be changed by the exercise."
                                    (progn
                                      (exercise--draw workbench)
                                      (exercise--region workbench '(:approval nil "once")))))
+             (exercise-expect "the shell lookup appears in the transcript before approval"
+                              (some (lambda (entry) (equal (schemas-entry-names entry) '("shell")))
+                                    (exercise-live--entries workbench 'schemas-entry)))
              (exercise-live--picture workbench "live-approval")
              (when (workbench-approval workbench)
                (if (uiop:getenv "AUI_EXERCISE_LOCAL_APPROVAL")
