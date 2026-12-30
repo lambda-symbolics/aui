@@ -151,18 +151,29 @@ The sequence number of the record is SEQUENCE, and the wire JSON is WIRE-JSON."
           (fiveam:is (string= "No worker reported success." (notice-entry-body mission)))
         (fiveam:is (search "metrics are not available" (notice-entry-text fallback)))))))
 
-(fiveam:test schema-lookups-that-follow-one-another-are-one-entry
-  (let* ((projector (make-projector (make-transcript)))
-         (entries   (records->entries
-                     projector
-                     (list (list :message :seq 1 :time 4000000000 :role :user :content "Look around.")
-                           (test-item-record 2 "{\"type\":\"tool_search_output\",\"tools\":[{\"type\":\"namespace\",\"name\":\"shell\"}]}")
-                           (test-item-record 3 "{\"type\":\"tool_search_output\",\"tools\":[{\"type\":\"namespace\",\"name\":\"lisp\"},{\"type\":\"namespace\",\"name\":\"shell\"}]}")
-                           (test-item-record 4 "{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Looked.\"}]}")
-                           (test-item-record 5 "{\"type\":\"tool_search_output\",\"tools\":[{\"type\":\"namespace\",\"name\":\"plan\"}]}")))))
-    (fiveam:is (equal '(user-entry schemas-entry assistant-entry schemas-entry) (mapcar #'type-of entries)))
-    (fiveam:is (equal '("shell" "lisp") (schemas-entry-names (second entries))))
-    (fiveam:is (equal '("plan") (schemas-entry-names (fourth entries))))))
+(fiveam:test learn-calls-that-follow-one-another-are-one-entry
+  (flet ((call (sequence namespace)
+           (test-item-record sequence
+                             (autolith::json-encode
+                              (autolith::json-object "type" "function_call" "call_id" (princ-to-string sequence)
+                                                     "name" "learn"
+                                                     "arguments" (autolith::json-encode
+                                                                  (autolith::json-object "namespace" namespace)))))))
+    (let* ((projector (make-projector (make-transcript)))
+           (entries   (records->entries
+                       projector
+                       (list (list :message :seq 1 :time 4000000000 :role :user :content "Look around.")
+                             (call 2 "shell")
+                             '(:tool-result :seq 3 :call-id "2" :tool "learn" :category :success :output "schemas")
+                             (call 4 "lisp")
+                             (call 5 "shell")
+                             (test-item-record 6 "{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Looked.\"}]}")
+                             (call 7 "plan")))))
+      (fiveam:is (equal '(user-entry schemas-entry assistant-entry schemas-entry) (mapcar #'type-of entries)))
+      (fiveam:is (equal '("shell" "lisp") (schemas-entry-names (second entries))))
+      (fiveam:is (equal '("plan") (schemas-entry-names (fourth entries))))
+      (fiveam:is (= 4000000000 (entry-time (second entries))))
+      (fiveam:is (null (projector--unsettled projector))))))
 
 (fiveam:test a-message-from-another-channel-keeps-where-it-was-written
   (flet ((message (source)

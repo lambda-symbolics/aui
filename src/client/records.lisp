@@ -242,7 +242,7 @@ Messages keep the channel from which the sender wrote, unless that channel is CH
 (-> record--item-entry (list) (or null entry))
 (defun record--item-entry (record)
   "Return the entry for the provider item RECORD, or NIL.
-The entry is an answer, reasoning, a tool call or a lookup of tool schemas."
+The entry is an answer, reasoning or a tool call."
   (let ((wire-json (getf (rest record) :wire-json))
         (time      (record--time record)))
     (handler-case
@@ -259,9 +259,6 @@ The entry is an answer, reasoning, a tool call or a lookup of tool schemas."
              (record--tool-entry (or (autolith::function-call-canonical-name item) "tool")
                                  (autolith::json-get item "arguments")
                                  :time time :call-identifier (autolith::json-get item "call_id")))
-            ((equal type "tool_search_output")
-             (let ((names (autolith::application--tool-search-namespaces item)))
-               (and names (make-instance 'schemas-entry :time time :names names))))
             ((equal type "web_search_call")
              (make-instance 'tool-entry
                             :time      time
@@ -273,16 +270,33 @@ The entry is an answer, reasoning, a tool call or a lookup of tool schemas."
       (error ()
         nil))))
 
-(-> record--join-schemas (entry (or null entry)) boolean)
-(defun record--join-schemas (entry previous)
-  "Add the names of the schema lookup ENTRY to PREVIOUS if both are lookups.
-Return T if the names were added."
-  (when (and (typep entry 'schemas-entry) (typep previous 'schemas-entry))
-    (setf (schemas-entry-names previous)
-          (remove-duplicates (append (schemas-entry-names previous) (schemas-entry-names entry))
-                             :test     #'string=
-                             :from-end t))
-    t))
+(-> record--learn-namespace (entry) (or null string))
+(defun record--learn-namespace (entry)
+  "Return the namespace of a learn call or NIL for failed calls and missing names."
+  (when (and (typep entry 'tool-entry)
+             (equal (tool-entry-name entry) "learn")
+             (not (eq (tool-entry-status entry) ':failed)))
+    (let* ((value (rest (assoc "namespace" (tool-entry-arguments entry) :test #'equal)))
+           (name  (and (stringp value) (autolith::sanitize-text value :single-line-p t))))
+      (and (plusp (length name)) name))))
+
+(-> record--join-schemas (list) list)
+(defun record--join-schemas (entries)
+  "Group consecutive learn calls in ENTRIES by namespace, in order of first use."
+  (let ((rows nil))
+    (dolist (entry entries (nreverse rows))
+      (let ((name (record--learn-namespace entry))
+            (last (first rows)))
+        (cond
+          ((null name)
+           (push entry rows))
+          ((typep last 'schemas-entry)
+           (unless (member name (schemas-entry-names last) :test #'string=)
+             (setf (schemas-entry-names last) (append (schemas-entry-names last) (list name)))))
+          (t
+           (push (make-instance 'schemas-entry :identifier (entry-identifier entry)
+                                               :time       (entry-time entry)
+                                               :names      (list name)) rows)))))))
 
 (-> record--seconds (list) (or null real))
 (defun record--seconds (properties)
@@ -304,7 +318,7 @@ Return T if the names were added."
 (-> record--result (list) list)
 (defun record--result (properties)
   "Return the outcome in tool result PROPERTIES as tool-entry-settle arguments."
-  (list :success-p (and (member (getf properties :status) '(:ok :success)) t)
+  (list :success-p (and (member (getf properties :category (getf properties :status)) '(:ok :success :neutral)) t)
         :output    (getf properties :output)
         :details   (getf properties :details)
         :seconds   (record--seconds properties)))
@@ -451,12 +465,12 @@ the previous call are stored in the call entries of this page."
             (unless (settle (rest record))
               (push (rest record) unsettled))
             (let ((entry (record->entry projector record)))
-              (when (and entry (not (record--join-schemas entry (first entries))))
+              (when entry
                 (when (and (typep entry 'tool-entry) (tool-entry-call-identifier entry))
                   (setf (gethash (tool-entry-call-identifier entry) calls) entry))
                 (push entry entries)))))
       (mapc #'settle (shiftf (projector--unsettled projector) unsettled)))
-    (let* ((page        (nreverse entries))
+    (let* ((page        (record--join-schemas (nreverse entries)))
            (page-length (length page))
            (transcript  (projector-transcript projector))
            (later       (transcript-entries transcript))

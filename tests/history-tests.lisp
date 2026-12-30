@@ -88,3 +88,16 @@
         for entry = (first (native-transcript-entries (list (list :id "r" :kind ':tool-result :data data))))
         do (fiveam:is (equal details (tool-entry-details entry)))
            (fiveam:is (equal "result" (tool-entry-output entry)))))
+
+(fiveam:test native-learn-results-keep-failures-visible
+  (flet ((call (id namespace)
+           (list :id id :kind ':tool-call
+                 :data (list :name "learn" :call-id id :arguments (autolith::json-object "namespace" namespace)))))
+    (let* ((records (list (call "a" "shell") (call "b" "lisp") (call "c" "unknown")
+                          '(:id "r1" :kind :tool-result :data (:call-id "a" :name "learn" :status :ok))
+                          '(:id "r2" :kind :tool-result :data (:call-id "c" :name "learn" :status :error :text "failed"))))
+           (entries (native-transcript-entries records)))
+      (fiveam:is (equal '(schemas-entry tool-entry) (mapcar #'type-of entries)))
+      (fiveam:is (equal '("shell" "lisp") (schemas-entry-names (first entries))))
+      (fiveam:is (eq ':failed (tool-entry-status (second entries))))
+      (fiveam:is (equal "failed" (tool-entry-output (second entries)))))))

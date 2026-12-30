@@ -283,8 +283,8 @@ The result of the call contains the same identifier.")
     :initform      nil
     :accessor      schemas-entry-names
     :type          list
-    :documentation "The names of the groups of tools, in the order of the first lookup of each group."))
-  (:documentation "A lookup of the schemas of groups of tools by the agent. Consecutive lookups are one entry."))
+    :documentation "The namespaces requested through learn, in the order of the first call for each namespace."))
+  (:documentation "The namespaces of consecutive learn calls, grouped into one entry."))
 
 (defclass marker-entry (entry)
   ((label

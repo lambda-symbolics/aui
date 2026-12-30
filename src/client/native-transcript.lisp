@@ -255,8 +255,6 @@
          ((equal name "yield")
           (apply #'record--yield-notice (getf data :author) (getf data :live-agent-count) (getf data :live-job-count)
                  properties))
-         ((equal name "tool-schemas")
-          (apply #'make-instance 'schemas-entry :names (getf data :names) properties))
          ((eq (getf data :format) ':document)
           (native-transcript--document data text properties))
          (t
@@ -342,7 +340,8 @@
                         (otherwise
                          (native-transcript--entry record)))
           when entry collect entry into entries
-          finally (let ((window (coerce entries 'vector)))
+          finally (let* ((entries (record--join-schemas entries))
+                         (window  (coerce entries 'vector)))
                     (loop for item across window for index from 0
                           do (edit-history--reconstruct item window index))
                     (return entries)))))
