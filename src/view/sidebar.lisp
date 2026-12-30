@@ -223,7 +223,8 @@ Channels in open and closed groups are searched."
 
 (-> sidebar--paint-workspace (workbench stage list &key (:x integer) (:y integer) (:width integer)) null)
 (defun sidebar--paint-workspace (workbench stage entry &key x y width)
-  "Draw a workspace heading with its fold mark, channel count, name and path."
+  "Draw a workspace heading with its fold mark, channel count, name and path. A dot
+before the name marks unread messages in the workspace."
   (let* ((key         (getf entry :key))
          (region      (list ':workspace key))
          (height      *sidebar-row-height*)
@@ -231,15 +232,18 @@ Channels in open and closed groups are searched."
          (meta        (text-style ':meta))
          (hot-p       (stage-hot-p stage region))
          (left        (+ x (sidebar--indent entry)))
+         (unread-p    (plusp (or (getf entry :unread) 0)))
          (count-width (+ 10 (text-width "999" bold)))
-         (name-x      (+ left 28 count-width 8)))
+         (name-x      (+ left 28 count-width 8 (if unread-p 16 0))))
     (flet ((content ()
              (paint-mark (if (getf entry :open-p) ':open ':closed) (+ left 12) (+ y (floor (- height 10) 2))
                          :size 10)
              (when (getf entry :nested)
                (sidebar--paint-count-badge (getf entry :nested)
-                                          :right (+ left 28 count-width)
-                                          :y y :height height :digits 3))
+                                           :right (+ left 28 count-width)
+                                           :y y :height height :digits 3))
+             (when unread-p
+               (paint-mark ':dot (+ left 28 count-width 4) (+ y (floor (- height 12) 2)) :size 12))
              (let* ((right (- (+ x width) 10))
                     (end   (paint-text (text-fit (or (getf entry :name) "") bold (max 0 (- right name-x)))
                                        name-x
@@ -256,15 +260,17 @@ Channels in open and closed groups are searched."
             (content))
           (content)))
     (stage-region stage region
-                  :x      x
-                  :y      y
-                  :width  width
-                  :height height
-                  :action (lambda ()
-                            (unless (workbench-demo-p workbench)
-                              (world-toggle-node (workbench-world workbench) key))
-                            (workbench-redraw workbench))))
-  nil)
+                  :x       x
+                  :y       y
+                  :width   width
+                  :height  height
+                  :action  (lambda ()
+                             (unless (workbench-demo-p workbench)
+                               (world-toggle-node (workbench-world workbench) key))
+                             (workbench-redraw workbench))
+                  :tooltip (if unread-p
+                               (format nil "~A, with unread messages" (or (getf entry :name) key))
+                               (getf entry :name)))))
 
 (-> sidebar--paint-home (workbench stage list &key (:x integer) (:y integer) (:width integer)) null)
 (defun sidebar--paint-home (workbench stage entry &key x y width)

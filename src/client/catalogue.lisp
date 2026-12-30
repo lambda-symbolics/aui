@@ -76,6 +76,8 @@ continuation from the beginning."
   (fields nil :type list)
   (children nil :type list)
   (nested 0 :type (integer 0))
+  (unread 0 :type (integer 0))
+  (mentions 0 :type (integer 0))
   (contains-current-p nil :type boolean))
 
 (-> catalogue--unread (catalogue-view string &key (:status list) (:current-p boolean)) (values integer integer))
@@ -149,11 +151,16 @@ The server provides display depth and durable parentage independently."
 
 (-> catalogue--finish (catalogue-row) catalogue-row)
 (defun catalogue--finish (row)
-  "Restore display order and count the channels beneath ROW."
+  "Restore display order and count the channels beneath ROW. The unread messages and
+mentions of those channels are added to ROW."
   (setf (catalogue-row-children row) (nreverse (catalogue-row-children row)))
   (dolist (child (catalogue-row-children row))
     (catalogue--finish child)
     (incf (catalogue-row-nested row) (1+ (catalogue-row-nested child)))
+    (incf (catalogue-row-unread row)
+          (+ (catalogue-row-unread child) (or (getf (catalogue-row-fields child) :unread) 0)))
+    (incf (catalogue-row-mentions row)
+          (+ (catalogue-row-mentions child) (or (getf (catalogue-row-fields child) :mentions) 0)))
     (when (or (getf (catalogue-row-fields child) :current-p) (catalogue-row-contains-current-p child))
       (setf (catalogue-row-contains-current-p row) t)))
   row)
@@ -173,10 +180,14 @@ The server provides display depth and durable parentage independently."
                                               (if (eq (getf fields :kind) ':workspace)
                                                   first-workspace-p
                                                   (catalogue-row-contains-current-p row))))))
-                 (push (if children
-                            (list* :children-p t :open-p open-p :nested (catalogue-row-nested row) fields)
-                           fields)
-                       entries)
+                  (push (if children
+                            (list* :children-p t :open-p open-p
+                                   :nested   (catalogue-row-nested row)
+                                   :unread   (catalogue-row-unread row)
+                                   :mentions (catalogue-row-mentions row)
+                                   fields)
+                            fields)
+                        entries)
                  (when open-p
                    (dolist (child children)
                      (visit child nil))))))
