@@ -250,7 +250,7 @@ The entry is an answer, reasoning or a tool call."
                (type (and (autolith::json-object-p item) (autolith::json-get item "type"))))
           (cond
             ((and (equal type "message") (equal (autolith::json-get item "role") "assistant"))
-             (let ((text (autolith::application--visible-assistant-text item)))
+             (let ((text (autolith::application/visible-assistant-text item)))
                (and text (make-instance 'assistant-entry :time time :text text))))
             ((equal type "reasoning")
              (let ((summary (autolith::response-item-reasoning-summary item)))

@@ -162,7 +162,7 @@
            (with-open-file (stream record :direction ':output)
              (format stream "version=~A~%tag=v~A~%commit=~A~%platform=x86_64-linux~%"
                      version version (make-string 40 :initial-element #\1)))
-           (autolith::update-state--write configuration (make-instance 'autolith::update-state :latest-tag "v999.0.0"))
+           (autolith::update-state/write configuration (make-instance 'autolith::update-state :latest-tag "v999.0.0"))
            (fiveam:is (null (installation-update-notice configuration)))
            (uiop:run-program (list "ln" "-s" (namestring release) (namestring (merge-pathnames "current" root))))
            (fiveam:is (stringp (installation-update-notice configuration))))

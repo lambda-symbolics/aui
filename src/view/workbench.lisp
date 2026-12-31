@@ -720,7 +720,7 @@ regardless of which channel is shown when the function returns."
 (-> workbench--delete-input-p (workbench string) boolean)
 (defun workbench--delete-input-p (workbench text)
   "Handle a literal Delete command locally. Return true if TEXT names Delete."
-  (let ((form (autolith::application-client--read-invocation text)))
+  (let ((form (autolith::application-client/read-invocation text)))
     (when (and form (string-equal (symbol-name (first form)) "delete"))
       (let ((target (second form)))
         (if (or (null (rest form))

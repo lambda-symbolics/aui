@@ -67,7 +67,7 @@
   (let* ((kind    (edit-history--field operation "op"))
          (content (edit-history--field operation "content"))
          (added   (when (and (stringp content) (<= (length content) 65536))
-                    (coerce (autolith::text--split-lines content) 'list))))
+                    (coerce (autolith::text/split-lines content) 'list))))
     (unless (or (equal kind "delete-lines") (and (stringp content) (<= (length content) 65536)))
       (return-from edit-history--hunk nil))
     (cond
@@ -115,7 +115,7 @@
                     for added-start = (getf preimage :added-start)
                     for new = (unless (equal kind "delete-lines")
                                 (when (stringp content)
-                                  (coerce (autolith::text--split-lines content) 'list)))
+                                  (coerce (autolith::text/split-lines content) 'list)))
                     unless (and (typep start '(integer 1)) (every #'stringp old)
                                 (member kind '("replace-lines" "delete-lines" "insert-before" "insert-after" "replace-empty")
                                         :test #'equal)

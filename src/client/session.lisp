@@ -632,7 +632,7 @@ Requests that wait do not delay other requests."
     ((autolith::input-async-lisp-p text)
      ':lisp)
     ((autolith::input-lisp-p text)
-     (let ((form (autolith::application-client--read-invocation text)))
+     (let ((form (autolith::application-client/read-invocation text)))
        (if (and form (member (string-downcase (first form)) command-names :test #'string=))
            ':command
            ':lisp)))

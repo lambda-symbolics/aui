@@ -93,7 +93,7 @@
 (-> facts--source (list) box-block)
 (defun facts--source (source)
   "Return a card with the assessed source, its quote and its validation note."
-  (multiple-value-bind (label quote note) (autolith::fact-resource--source-parts source)
+  (multiple-value-bind (label quote note) (autolith::fact-resource/source-parts source)
     (panel--card (append (list (panel--line label :style (text-style ':label-bold)))
                         (when quote (prose-blocks quote :style (text-style ':small)))
                         (when note (list (panel--line note)))))))
@@ -182,7 +182,7 @@
 (-> facts-handle-command (workbench string) boolean)
 (defun facts-handle-command (workbench text)
   "Handle literal facts, fact and why forms locally. Return true for a recognized command."
-  (let ((form (autolith::application-client--read-invocation text)))
+  (let ((form (autolith::application-client/read-invocation text)))
     (when (and form (member (symbol-name (first form)) '("facts" "fact" "why") :test #'string-equal))
       (let ((name (symbol-name (first form))) (arguments (rest form)))
         (cond

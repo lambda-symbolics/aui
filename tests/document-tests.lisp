@@ -52,7 +52,7 @@
   "Test that permission confirmations are rendered as compact, neutral rows."
   (loop for mode in '(:ask :auto :sandboxed :full-access)
         for kind in '(:notice :output :notice :output)
-        do (let* ((data   (autolith::application--permission-mode-document mode "Command permissions changed."))
+        do (let* ((data   (autolith::application/permission-mode-document mode "Command permissions changed."))
                   (entry  (first (native-transcript-entries (list (list :id "permission" :kind kind :data data)))))
                   (blocks (entry-blocks entry nil)))
              (fiveam:is (eq ':quiet (notice-entry-tone entry)))
