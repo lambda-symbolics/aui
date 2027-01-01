@@ -42,6 +42,12 @@ the first time you run `aui` after an update.
 
 For release builds, follow [Stage a Unix release](docs/packaging.md).
 
+If you installed a packaged release, choose **Update** above the composer
+when a newer version is available. Send or clear your drafts first. Confirm
+**Update and restart AUI** to install the release and build the recovery and
+active images. Work stops in all channels before you return to your channel
+on the new server. For Nix installations, update your flake or profile.
+
 ## Run
 
 ```sh

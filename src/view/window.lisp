@@ -70,7 +70,7 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
          (column-x   (+ main-x (floor (- reading-w column) 2)))
          (composer-h (composer-height workbench column))
          (composer-y (- height *status-height* 6 composer-h 2))
-         (notice-h   (if (or (workbench-notice workbench) (workbench-update-notice workbench)) 26 0))
+         (notice-h   (if (or (workbench-notice workbench) (workbench-update workbench)) 26 0))
          (pending-h  (pending-height workbench))
          (approval-h (approval-height workbench column
                                       :most (- composer-y notice-h pending-h *header-height* 18)))
@@ -212,6 +212,42 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
         (paragraph-paint draft (+ x 4) y))))
   nil)
 
+(-> window--paint-notice (workbench stage list) null)
+(defun window--paint-notice (workbench stage box)
+  "Draw the notice, update action or progress above the composer in BOX."
+  (destructuring-bind (x y width height) box
+    (let* ((update   (workbench-update workbench))
+           (phase    (workbench-update-phase workbench))
+           (failure  (and (not phase) (workbench-notice workbench)))
+           (color    (if failure *red* *amber*))
+           (button-p (and update (installation-update-root update) (not phase)))
+           (text     (case phase
+                       (:installing
+                        "updating Autolith and building images")
+                       (:stopping
+                        "stopping the world server")
+                       (t
+                        (or failure (notice-text (installation-update-notice update)))))))
+      (if phase
+          (progn
+            (setf (stage-animating-p stage) t)
+            (paint-spinner x (+ y 6) :phase (stage-phase stage) :color color))
+          (paint-mark (if failure ':cross ':dot) x (+ y 6) :size 14 :color color))
+      (paint-text-in text (text-style ':meta :color color)
+                     :x      (+ x 20)
+                     :y      y
+                     :width  (- width 20 (if button-p 90 0))
+                     :height height)
+      (when button-p
+        (paint-button stage ':update "Update"
+                      :x       (+ x width -80)
+                      :y       y
+                      :width   80
+                      :height  height
+                      :action  (lambda () (chrome-confirm-update workbench))
+                      :tooltip "Update Autolith and restart AUI"))))
+  nil)
+
 (-> window--paint (workbench stage) null)
 (defun window--paint (workbench stage)
   "Draw the whole window. If the channel list fills the window, draw only the channel list. Otherwise, draw all panes. Draw the overlays over everything."
@@ -266,17 +302,8 @@ narrow window. :SIDE-P is true if the console is beside the conversation."
          (destructuring-bind (x y width height) (box :pending)
            (declare (ignore height))
            (pending-paint workbench :x x :y y :width width))
-         (let* ((failure (workbench-notice workbench))
-                (notice  (or failure (workbench-update-notice workbench))))
-           (when notice
-             (destructuring-bind (x y width height) (box :notice)
-               (let ((color (if failure *red* *amber*)))
-                 (paint-mark (if failure ':cross ':dot) x (+ y 5) :size 14 :color color)
-                 (paint-text-in notice (text-style ':meta :color color)
-                                :x      (+ x 20)
-                                :y      y
-                                :width  (- width 20)
-                                :height height)))))
+         (when (or (workbench-notice workbench) (workbench-update workbench))
+           (window--paint-notice workbench stage (box :notice)))
          (destructuring-bind (x y width height) (box :composer)
            (composer-paint workbench stage :x x :y y :width width :height height)
            (when (workbench-overlay workbench)

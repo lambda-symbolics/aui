@@ -33,29 +33,71 @@ The command is the launcher of the release or of the checkout."
             nil))
         (error 'client-error :message "Autolith was not found. Add autolith to PATH."))))
 
-(-> installation-update-notice (autolith::configuration) (or null string))
-(defun installation-update-notice (configuration)
-  "Return a notice for a newer cached Autolith release, without checking the network.
+(defstruct installation-update
+  "A newer Autolith release. ROOT is the running release directory, or NIL for a Nix notice."
+  (notice "" :type string :read-only t)
+  (root nil :type (or null pathname) :read-only t))
 
-For a packaged release, pass the location of the bundled source to Autolith's
-provenance validator. An unpacked archive outside the active installation does
-not qualify. Otherwise use any provenance provided by the launcher."
-  (when (and (fboundp 'autolith::installation-provenance-detect)
-             (fboundp 'autolith::update-availability-current))
-    (let* ((source     (autolith::config :source-root configuration))
-           (root       (installation--release-root source))
-           (provenance (if root
-                           (funcall 'autolith::installation-provenance-detect configuration
-                                    :kind "release" :release-root (uiop:native-namestring root))
-                           (funcall 'autolith::installation-provenance-detect configuration)))
-           (available  (funcall 'autolith::update-availability-current configuration provenance)))
+(-> installation-available-update (autolith::configuration &key (:refresh-p boolean)) (or null installation-update))
+(defun installation-available-update (configuration &key refresh-p)
+  "Return a newer release for the active installation, if known.
+With REFRESH-P, wait for a due release check on the calling worker."
+  (let* ((source     (autolith::config :source-root configuration))
+         (root       (unless (equal (uiop:getenv "AUTOLITH_INSTALLATION_KIND") "nix")
+                       (installation--release-root source)))
+         (provenance (if root
+                         (autolith::installation-provenance-detect
+                          configuration :kind "release" :release-root (uiop:native-namestring root))
+                         (autolith::installation-provenance-detect configuration)))
+         (release    (autolith::installation-provenance-release-root provenance)))
+    (when (and release refresh-p)
+      (let ((check (autolith::update-check-start configuration provenance)))
+        (when check
+          (bordeaux-threads:join-thread check))))
+    (let ((available (autolith::update-availability-current configuration provenance)))
       (when available
-        (cond
-          ((fboundp 'autolith::update-availability-notice)
-           (funcall 'autolith::update-availability-notice available))
-          ((fboundp 'autolith::update-availability-tag)
-           (format nil "Autolith ~A is available"
-                   (funcall 'autolith::update-availability-tag available))))))))
+        (ecase (autolith::update-availability-method available)
+          (:release
+           (make-installation-update
+            :root   release
+            :notice (format nil "Autolith ~A is available" (subseq (autolith::update-availability-tag available) 1))))
+          (:nix
+           (make-installation-update :notice (autolith::update-availability-notice available))))))))
+
+(-> installation--run (pathname string string) null)
+(defun installation--run (root argument failure)
+  "Run the release launcher in ROOT with ARGUMENT. Report FAILURE on a nonzero exit."
+  (handler-case
+      (uiop:run-program (list (uiop:native-namestring (merge-pathnames "bin/autolith" root)) argument)
+                        :output ':interactive :error-output ':interactive)
+    (uiop:subprocess-error ()
+      (error 'client-error :message failure)))
+  nil)
+
+(-> installation-prepare-update (installation-update) string)
+(defun installation-prepare-update (update)
+  "Install UPDATE and return the new AUI launcher once both Autolith images are ready."
+  (let* ((root     (or (installation-update-root update)
+                       (error 'client-error :message "This installation cannot update itself.")))
+         (releases (uiop:pathname-parent-directory-pathname root))
+         (current  (merge-pathnames "current/" (uiop:pathname-parent-directory-pathname releases))))
+    ;; On a retry after an image build failure the installer already switched current.
+    (when (equal root (truename current))
+      (installation--run root "update" "Could not install the Autolith update."))
+    (let* ((new    (truename current))
+           (fields (autolith::installation/release-fields (merge-pathnames "RELEASE" new)))
+           (tag    (rest (assoc "tag" fields :test #'equal)))
+           (aui    (merge-pathnames "bin/aui" new)))
+      (unless (and tag (equal (uiop:pathname-parent-directory-pathname new) releases)
+                   (autolith::release-tag< (format nil "v~A" autolith::*autolith-version*) tag))
+        (error 'client-error :message "No newer Autolith release was installed."))
+      (unless (autolith::platform-executable-file-p autolith::*platform* aui)
+        (error 'client-error :message "The new release has no AUI launcher."))
+      ;; Normal startup checks or builds the recovery and active images before dispatch.
+      (installation--run new "--version" "Could not build the new Autolith images.")
+      (unless (equal new (truename current))
+        (error 'client-error :message "The selected release changed while building images."))
+      (uiop:native-namestring aui))))
 
 (-> installation-adopt () null)
 (defun installation-adopt ()

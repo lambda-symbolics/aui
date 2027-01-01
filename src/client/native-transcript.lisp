@@ -331,6 +331,9 @@
                            (unless prior tool)))
                         (:notice
                          (cond
+                           ;; Show release updates above the composer, not as shell instructions in every channel.
+                           ((eq (getf data :subject) ':update)
+                            nil)
                            ((eq (getf data :subject) ':permission-decision)
                             (native-transcript--permission-entry record (gethash call call-records)))
                            ((equal (getf data :name) "job-completion")

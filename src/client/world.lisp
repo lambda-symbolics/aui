@@ -529,6 +529,12 @@ Otherwise, close the node."
     (error 'client-error :message "The server did not acknowledge shutdown."))
   nil)
 
+(-> world-stop-for-update (world) null)
+(defun world-stop-for-update (world)
+  "Stop WORLD unless its server has already exited. Never start the old server for an update."
+  (when (or (world-served-p world) (autolith::world-server-running-p (world-configuration world)))
+    (world-stop-server world)))
+
 (-> world-tell (world string string) list)
 (defun world-tell (world channel text)
   "Send TEXT to CHANNEL as a message from the person, in the same way as (tell)."

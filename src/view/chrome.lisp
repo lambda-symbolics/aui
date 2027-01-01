@@ -149,6 +149,19 @@
                   :title "Stop the world server?")
   nil)
 
+(-> chrome-confirm-update (workbench) null)
+(defun chrome-confirm-update (workbench)
+  "Ask before interrupting work in every channel for an update."
+  (workbench-pick workbench
+                  (list (make-choice :label "Not now" :value ':cancel)
+                        (make-choice :label  "Update and restart AUI"
+                                     :detail "Stop work in all channels and restart the world server"
+                                     :value  ':update))
+                  (lambda (answer)
+                    (when (eq answer ':update)
+                      (workbench-start-update workbench)))
+                  :title "Update Autolith?"))
+
 (-> chrome-paint-directory
     (workbench stage t &key (:x integer) (:y integer) (:width integer) (:height integer)) integer)
 (defun chrome-paint-directory (workbench stage identifier &key x y width height)

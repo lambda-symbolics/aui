@@ -18,6 +18,12 @@
     :type          (or null string)
     :documentation "The full identifier of the channel to open, or NIL.
 If it is NIL, the channel is chosen by directory.")
+   (or-new-p
+    :initarg       :or-new-p
+    :initform      nil
+    :reader        launch-or-new-p
+    :type          boolean
+    :documentation "Open a fresh channel in the launch directory if the requested channel no longer exists.")
    (pick-p
     :initarg       :pick-p
     :initform      nil
@@ -201,6 +207,10 @@ It is NIL if no text was given or after the text was sent."))
    :name        "open"
    :description "open a channel in a window, or pick one"
    :usage       "[TARGET]"
+   :options     (list (clingon:make-option ':flag
+                                           :long-name   "or-new"
+                                           :key         ':or-new
+                                           :description "start a new channel if the target is missing"))
    :handler     #'identity))
 
 (-> launch-command () clingon:command)
@@ -232,16 +242,12 @@ Return NIL if TEXT does not contain a valid size."
   (and (typep command 'launch-command-line)
        (not (null (clingon:command-arguments command)))))
 
-(-> launch--become-autolith (list) null)
-(defun launch--become-autolith (arguments)
-  "Replace this process with autolith, run with ARGUMENTS.
-
-This function does not return if autolith starts. Signal a CLIENT-ERROR if the
-program cannot be started."
-  (let* ((program (installation-program))
-         (words   (cons program arguments))
-         (count   (length words))
-         (vector  (sb-alien:make-alien sb-alien:c-string (1+ count))))
+(-> launch--exec (string list) null)
+(defun launch--exec (program arguments)
+  "Replace this process with PROGRAM and ARGUMENTS, or signal a CLIENT-ERROR."
+  (let* ((words  (cons program arguments))
+         (count  (length words))
+         (vector (sb-alien:make-alien sb-alien:c-string (1+ count))))
     (finish-output)
     (finish-output *error-output*)
     (loop for word in words
@@ -253,6 +259,25 @@ program cannot be started."
      program vector)
     (error 'client-error
            :message (format nil "~A could not be started: ~A." program (sb-int:strerror)))))
+
+(-> launch--become-autolith (list) null)
+(defun launch--become-autolith (arguments)
+  "Replace this process with the installed Autolith command and ARGUMENTS."
+  (launch--exec (installation-program) arguments))
+
+(-> launch-restart (string world string &key (:channel (or null string))) null)
+(defun launch-restart (program world directory &key channel)
+  "Reopen CHANNEL or the picker in DIRECTORY with the updated AUI PROGRAM."
+  (let* ((site      (autolith::config :site-config-root (world-configuration world)))
+         (arguments (append (list "-C" directory)
+                            (when site (list "--site-config-root" (uiop:native-namestring site)))
+                            (when (world-immutable-p world) (list "--immutable"))
+                            (list "open")
+                            ;; An empty channel only exists on the old server until its first message.
+                            (when channel (list "--or-new" channel)))))
+    ;; Let the new release adopt its own native highlighter.
+    (sb-posix:unsetenv "COLORLISP_NATIVE_LIBRARY")
+    (launch--exec program arguments)))
 
 (-> launch--single-selection (clingon:command string) (or null string))
 (defun launch--single-selection (command description)
@@ -344,6 +369,7 @@ program cannot be started."
                                 :immutable-p     immutable-p
                                 :launch          (launch--launch-options command permission-mode))
      :channel    (and (not demo-p) open-id)
+     :or-new-p   (and open-id (clingon:getopt* command ':or-new) t)
      :client-p   (and (clingon:getopt* command ':client) t)
      :pick-p     (and open-p (null open-id))
      :demo-p     demo-p

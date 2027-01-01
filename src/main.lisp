@@ -36,9 +36,10 @@
          (world-start-watching world)
          (if (launch-pick-p launch)
              (workbench-open-picker workbench)
-             (workbench-open workbench :channel (launch-channel launch)))
-         (workbench-run-aside workbench ':update-notice
-                              (lambda () (installation-update-notice (world-configuration world)))))))
+             (workbench-open workbench :channel (launch-channel launch) :new-p (launch-or-new-p launch)))
+         (workbench-run-aside workbench ':check-update
+                              (lambda ()
+                                (installation-available-update (world-configuration world) :refresh-p t))))))
     (when (launch-draft launch)
       (setf (composer-text workbench) (launch-draft launch)))
     (case (launch-view launch)

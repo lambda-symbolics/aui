@@ -15,8 +15,8 @@
     :initarg       :generation
     :initform      0
     :reader        ui-event-generation
-    :type          integer
-    :documentation "The generation of the attachment that produced the event.
+    :type          (or null integer)
+    :documentation "The generation of the attachment that produced the event, or NIL for any attachment.
 Events of an attachment that was already left are dropped."))
   (:documentation "The base class of all messages to the interface thread."))
 

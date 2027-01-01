@@ -176,11 +176,16 @@
     :reader        workbench-notice
     :type          (or null string)
     :documentation "The text of the line above the composer about something that did not work, or NIL.")
-   (update-notice
+   (update
     :initform      nil
-    :accessor      workbench-update-notice
-    :type          (or null string)
-    :documentation "The cached Autolith update notice, or NIL if no newer release is known.")
+    :accessor      workbench-update
+    :type          (or null installation-update)
+    :documentation "The newer Autolith release offered in this window, if any.")
+   (update-phase
+    :initform      nil
+    :accessor      workbench-update-phase
+    :type          (member nil :installing :stopping)
+    :documentation "The current step of the update, or NIL while idle.")
    (sidebar-shown-p
     :initform      t
     :accessor      workbench-sidebar-shown-p
@@ -541,7 +546,7 @@ goal comes from the newest goal record seen in the history and in live events."
                         :generation (workbench-generation workbench)
                         :channel    channel
                         :directory  (or directory
-                                        (and (null channel)
+                                        (and (or (null channel) new-p)
                                              (world-working-directory (workbench-world workbench))))
                         :new-p      new-p
                         :resume     resume)))
@@ -578,20 +583,20 @@ goal comes from the newest goal record seen in the history and in live events."
 
 Supply GENERATION to discard the result after a switch. Otherwise apply it
 regardless of which channel is shown when the function returns."
-  (bordeaux-threads:make-thread
-   (lambda ()
-     (multiple-value-bind (outcome value report)
-         (handler-case (values ':ok (funcall function) nil)
-           (error (condition)
-             (values ':condition nil (condition-report condition))))
-       (ui-queue-push (workbench-queue workbench)
-                      (make-instance 'result-event
-                       :generation            (or generation (workbench-generation workbench))
-                                     :request request
-                                     :outcome outcome
-                                     :value   value
-                                     :report  report))))
-   :name "AUI aside")
+  (let ((queue (workbench-queue workbench)))
+    (bordeaux-threads:make-thread
+     (lambda ()
+       (multiple-value-bind (outcome value report)
+           (handler-case (values ':ok (funcall function) nil)
+             (error (condition)
+               (values ':condition nil (condition-report condition))))
+         (ui-queue-push queue (make-instance 'result-event
+                                             :generation generation
+                                             :request    request
+                                             :outcome    outcome
+                                             :value      value
+                                             :report     report))))
+     :name "AUI aside"))
   nil)
 
 (-> workbench-open-picker (workbench) null)
@@ -779,6 +784,50 @@ regardless of which channel is shown when the function returns."
       (workbench-run-aside workbench ':stop-server
                            (lambda ()
                              (world-stop-server world)))))
+  nil)
+
+(-> workbench--restart-blocker (workbench) (or null string))
+(defun workbench--restart-blocker (workbench)
+  "Explain which edits would be lost on restart, or return NIL."
+  (cond
+    ((workbench-overlay workbench)
+     "close the open panel before updating")
+    ((or (plusp (length (composer-text workbench))) (workbench-attachments workbench))
+     "send or clear the draft before updating")
+    (t
+     (loop for channel being the hash-keys of (workbench--drafts workbench)
+           unless (equal channel (workbench--draft-channel workbench))
+             return (format nil "send or clear the draft in ~A before updating" (or channel "the channel picker"))))))
+
+(-> workbench-start-update (workbench) null)
+(defun workbench-start-update (workbench)
+  "Prepare the offered release on a worker before stopping the shared world."
+  (let ((update (workbench-update workbench)))
+    (when (and update (installation-update-root update) (not (workbench-update-phase workbench)))
+      (unless (setf (workbench-notice workbench) (workbench--restart-blocker workbench))
+        (workbench-run-aside workbench ':prepare-update (lambda () (installation-prepare-update update)))
+        (setf (workbench-update-phase workbench) ':installing))
+      (workbench-redraw workbench)))
+  nil)
+
+(-> workbench--continue-update (workbench result-event) null)
+(defun workbench--continue-update (workbench event)
+  "Stop the world after a successful build, then restart AUI after shutdown."
+  (let ((world   (workbench-world workbench))
+        (program (result-event-value event)))
+    (setf (workbench-update-phase workbench) nil)
+    ;; The person may have started a draft while the worker was busy.
+    (unless (setf (workbench-notice workbench)
+                  (or (result-event-report event) (workbench--restart-blocker workbench)))
+      (ecase (result-event-request event)
+        (:prepare-update
+         (workbench-run-aside workbench ':restart-aui
+                              (lambda ()
+                                (world-stop-for-update world)
+                                program))
+         (setf (workbench-update-phase workbench) ':stopping))
+        (:restart-aui
+         (launch-restart program world (workbench-directory workbench) :channel (workbench-channel workbench))))))
   nil)
 
 (-> workbench-load-earlier (workbench) null)
@@ -1316,10 +1365,12 @@ composer until the agent takes it up."
              (workbench-failure workbench) (result-event-report event))
        (when (and ok-p (workbench--first-submission workbench))
          (workbench--open-first-channel workbench (workbench--first-submission workbench))))
-      ((eq request ':update-notice)
-       (setf changed-p (and ok-p (stringp value)))
+      ((eq request ':check-update)
+       (setf changed-p (and ok-p (not (null value))))
        (when changed-p
-         (setf (workbench-update-notice workbench) (notice-text value))))
+         (setf (workbench-update workbench) value)))
+      ((member request '(:prepare-update :restart-aui))
+       (workbench--continue-update workbench event))
       ((equal request "_autolith/state")
        (when ok-p
          (setf (workbench-state workbench) value)))
@@ -1421,7 +1472,8 @@ composer until the agent takes it up."
 (-> workbench-apply (workbench ui-event) null)
 (defun workbench-apply (workbench event)
   "Apply EVENT, which was posted by a client thread, to WORKBENCH. Events of a channel that was left are dropped."
-  (when (and (= (ui-event-generation event) (workbench-generation workbench))
+  (when (and (or (null (ui-event-generation event))
+                 (= (ui-event-generation event) (workbench-generation workbench)))
              (etypecase event
                (channel-event
                 (workbench--channel-event workbench (channel-event-payload event))
