@@ -270,7 +270,8 @@ before the name marks unread messages in the workspace."
                              (workbench-redraw workbench))
                   :tooltip (if unread-p
                                (format nil "~A, with unread messages" (or (getf entry :name) key))
-                               (getf entry :name)))))
+                               (getf entry :name))))
+  nil)
 
 (-> sidebar--paint-home (workbench stage list &key (:x integer) (:y integer) (:width integer)) null)
 (defun sidebar--paint-home (workbench stage entry &key x y width)
