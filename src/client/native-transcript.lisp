@@ -78,6 +78,17 @@
         (concatenate 'string "[partial record]" (string #\Newline) text)
         text)))
 
+(-> native-transcript--edit-diff (t) list)
+(defun native-transcript--edit-diff (rows)
+  "Return a copy of the styled file diff in ROWS, or NIL if any row is malformed."
+  (flet ((part-p (part)
+           (typep part '(cons (member :plain :dim :strong :add :remove :add-highlight :remove-highlight)
+                              (cons string null)))))
+    (when (and (alexandria:proper-list-p rows)
+               (some #'consp rows)
+               (every (lambda (row) (and (alexandria:proper-list-p row) (every #'part-p row))) rows))
+      (copy-tree rows))))
+
 (-> native-transcript--tool (list) tool-entry)
 (defun native-transcript--tool (record)
   "Make a tool row from a call or result RECORD."
@@ -87,7 +98,8 @@
                                     :call-identifier (native-transcript--identifier (getf data :call-id))
                                     :status          ':running)))
     (setf (entry-identifier entry) (native-transcript--identifier (getf record :id))
-          (tool-entry-edited-lines entry) (copy-tree (getf data :edited-lines)))
+          (tool-entry-edited-lines entry) (copy-tree (getf data :edited-lines))
+          (tool-entry-edit-diff entry) (native-transcript--edit-diff (getf data :edit-diff)))
     entry))
 
 (-> native-transcript--result (tool-entry list tool-status) null)

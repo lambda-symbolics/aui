@@ -167,6 +167,11 @@ The result of the call contains the same identifier.")
     :accessor      tool-entry-edited-lines
     :type          list
     :documentation "The replaced lines and resolved coordinates of each text-edit operation.")
+   (edit-diff
+    :initform      nil
+    :accessor      tool-entry-edit-diff
+    :type          list
+    :documentation "The styled rows of the complete file diff from the server, or NIL.")
    (patch
     :initarg       :patch
     :initform      nil

@@ -33,6 +33,7 @@
   :author      "Lambda Symbolics"
   :license     "COLL-Attribution"
   :depends-on  (#:aui/toolkit
+                #:alexandria
                 #:autolith
                 #:babel
                 #:cl-base64

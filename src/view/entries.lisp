@@ -591,44 +591,70 @@ Removed lines are red and added lines are green."
            (when hunk-p (incf removed))))))
     (format nil "+~D −~D" added removed)))
 
-(-> entries--patch-blocks (tool-entry string) list)
+(-> entries--edit-diff-style (keyword) (or null text-style))
+(defun entries--edit-diff-style (style)
+  "Return the code style for STYLE. Use the same character width for every column."
+  (ecase style
+    (:plain
+     nil)
+    (:dim
+     (text-style ':code :face ':mono-italic))
+    (:strong
+     (text-style ':code :face ':mono-bold))
+    ((:add :add-highlight)
+     (text-style ':code :color *green* :face (when (eq style ':add-highlight) ':mono-bold)))
+    ((:remove :remove-highlight)
+     (text-style ':code :color *red* :face (when (eq style ':remove-highlight) ':mono-bold)))))
+
+(-> entries--edit-diff-spans (list) list)
+(defun entries--edit-diff-spans (rows)
+  "Join the styled ROWS of a file diff with a hard break between each pair of rows."
+  (loop for (row . more) on rows
+        append (loop for (style text) in row collect (make-span text (entries--edit-diff-style style)))
+        when more collect (make-span (string #\Newline) nil)))
+
+(-> entries--patch-blocks (tool-entry (or null string)) list)
 (defun entries--patch-blocks (entry patch)
-  "Return an unframed diff and an action to copy the complete patch."
-  (let ((body (with-input-from-string (stream patch)
-                (read-line stream nil)
-                (read-line stream nil)
-                (uiop:slurp-stream-string stream))))
+  "Show the server diff or the body of PATCH. Copy the full patch when available."
+  (let* ((rows      (tool-entry-edit-diff entry))
+         (spans     (if rows
+                        (entries--edit-diff-spans rows)
+                        (with-input-from-string (stream patch)
+                          (read-line stream nil)
+                          (read-line stream nil)
+                          (patch-spans (uiop:slurp-stream-string stream)
+                                       :pathname (highlight-resource-path (entries--argument entry "uri"))))))
+         (paragraph (make-paragraph spans :style (text-style ':code) :wrap ':anywhere :hanging 18)))
     (list (make-instance 'box-block
                          :frame-p nil :padding-x 28 :padding-y 4 :margin-bottom 8
-                         :children (list (make-instance 'text-block
-                                                        :paragraph (make-paragraph
-                                                                    (patch-spans body :pathname (highlight-resource-path (entries--argument entry "uri")))
-                                                                    :style (text-style ':code) :wrap ':anywhere :hanging 18))
+                         :children (list (make-instance 'text-block :paragraph paragraph)
                                          (make-instance 'button-block
                                                         :identifier (list ':copy-diff (entry-identifier entry))
-                                                       :label "copy diff" :align ':right :margin-top 6
-                                                        :action     (lambda () (lightfast:copy-text patch))))))))
+                                                        :label "copy diff" :align ':right :margin-top 6
+                                                        :action     (lambda () (lightfast:copy-text (or patch (paragraph-text paragraph))))))))))
 
 (-> entries--resource-edit-blocks (tool-entry boolean) list)
 (defun entries--resource-edit-blocks (entry expanded-p)
-  "Return edit details only when the file row is open. Completed edits contain an unframed diff."
-  (let* ((patch      (tool-entry-patch entry))
+  "Return the expanded edit preview, completed patch or failure report for ENTRY."
+  (let* ((status     (tool-entry-status entry))
+         (patch      (tool-entry-patch entry))
          (output     (tool-entry-output entry))
          (details    (getf (tool-entry-details entry) :resource-edit))
          (operations (entries--argument entry "operations")))
     (cond ((not expanded-p)
            nil)
-          ((and (eq (tool-entry-status entry) ':completed) (stringp patch))
+          ((or (and (not (eq status ':failed)) (tool-entry-edit-diff entry))
+               (and (eq status ':completed) patch))
            (append (entries--patch-blocks entry patch)
                    (when (and output (getf details :delimiter-warning-p))
                      (entries--result-blocks entry output))))
-          ((and (eq (tool-entry-status entry) ':failed) output)
+          ((and (eq status ':failed) output)
            (entries--result-blocks entry output))
           (t
            (append (loop for operation in (and (listp operations) operations)
                          when (and (consp operation) (every #'consp operation))
                            collect (make-code-block (entries--edit-operation operation)
-                                                    :label (if (and (eq (tool-entry-status entry) ':completed)
+                                                    :label (if (and (eq status ':completed)
                                                                     (member (rest (assoc "op" operation :test #'equal))
                                                                             '("replace-lines" "delete-lines") :test #'equal))
                                                                "Original lines unavailable"
