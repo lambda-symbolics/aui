@@ -66,6 +66,8 @@ continuation from the beginning."
 (defstruct catalogue-view
   "AUI state for catalogue rows. Access this state on the interface thread."
   (current nil :type (or null string))
+  (focused-p t :type boolean)
+  (unread-count 0 :type (integer 0))
   (folds (make-hash-table :test #'equal) :type hash-table)
   (seen (make-hash-table :test #'equal) :type hash-table)
   (entries nil :type list)
@@ -80,14 +82,14 @@ continuation from the beginning."
   (mentions 0 :type (integer 0))
   (contains-current-p nil :type boolean))
 
-(-> catalogue--unread (catalogue-view string &key (:status list) (:current-p boolean)) (values integer integer))
-(defun catalogue--unread (view identifier &key status current-p)
+(-> catalogue--unread (catalogue-view string &key (:status list) (:reading-p boolean)) (values integer integer))
+(defun catalogue--unread (view identifier &key status reading-p)
   "Return the unread messages and mentions in IDENTIFIER since its local read baseline."
   (let* ((seen     (catalogue-view-seen view))
          (baseline (gethash identifier seen))
          (messages (or (getf status :message-count) (first baseline) 0))
          (mentions (or (getf status :mention-count) (second baseline) 0)))
-    (when (or current-p (not baseline) (< messages (first baseline)) (< mentions (second baseline)))
+    (when (or reading-p (not baseline) (< messages (first baseline)) (< mentions (second baseline)))
       (setf baseline (list messages mentions)
             (gethash identifier seen) baseline))
     (values (- messages (first baseline)) (- mentions (second baseline)))))
@@ -105,7 +107,7 @@ continuation from the beginning."
              :path (getf record :path) :indent 2))
       (:channel
        (multiple-value-bind (unread mentions)
-           (catalogue--unread view identifier :status status :current-p current-p)
+           (catalogue--unread view identifier :status status :reading-p (and current-p (catalogue-view-focused-p view)))
          (list :kind ':channel :id identifier :parent (getf record :parent)
                :name (getf record :name) :display-id (getf record :display-id)
                :title (getf record :title) :path (getf record :path) :depth (getf record :depth)
@@ -200,6 +202,17 @@ mentions of those channels are added to ROW."
                 do (visit row first-workspace-p) (setf first-workspace-p nil))))
     (nreverse entries)))
 
+(-> catalogue--unread-count (list catalogue-snapshot) (integer 0))
+(defun catalogue--unread-count (channels snapshot)
+  "Count unread messages in top-level CHANNELS without descendant counts.
+A child in another workspace has display depth zero but a parent other than the inbox."
+  (let* ((home  (find ':home (catalogue-snapshot-topology snapshot) :key (lambda (row) (getf row :kind))))
+         (inbox (getf home :channel-id)))
+    (loop for row in channels
+          for parent = (getf row :parent)
+          when (and (zerop (getf row :depth)) (or (null parent) (equal parent inbox)))
+            sum (getf row :unread))))
+
 (-> catalogue-project (catalogue-view (or null catalogue-snapshot) boolean) boolean)
 (defun catalogue-project (view snapshot online-p)
   "Replace the rows of VIEW with a projection of SNAPSHOT. Return true if its display changed."
@@ -210,5 +223,6 @@ mentions of those channels are added to ROW."
                                   (equal channels (catalogue-view-channels view))))))
         (when changed-p
           (setf (catalogue-view-entries view) entries
-                (catalogue-view-channels view) channels))
+                (catalogue-view-channels view) channels
+                (catalogue-view-unread-count view) (catalogue--unread-count channels snapshot)))
         changed-p))))

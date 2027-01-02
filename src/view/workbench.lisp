@@ -22,6 +22,16 @@
     :initform      nil
     :accessor      workbench-window
     :documentation "The window.")
+   (unread-count
+    :initform      0
+    :accessor      workbench-unread-count
+    :type          (integer 0)
+    :documentation "The number of unread messages last reported for this window.")
+   (unread-callback
+    :initform      nil
+    :accessor      workbench-unread-callback
+    :type          (or null function)
+    :documentation "The function to call with the new unread count on the interface thread and with zero on close.")
    (stage
     :initform      nil
     :accessor      workbench-stage
@@ -393,6 +403,33 @@ names in capitals are kept."
         (otherwise
          "New channel"))))
 
+(-> workbench--window-title (workbench) string)
+(defun workbench--window-title (workbench)
+  "Return the window title with the unread count if it is positive."
+  (let ((count (workbench-unread-count workbench))
+        (title (if (or (workbench-status workbench) (workbench-channel workbench))
+                   (format nil "~A - Autolith" (workbench-title workbench))
+                   "Autolith")))
+    (if (plusp count) (format nil "(~D) ~A" count title) title)))
+
+(-> workbench--update-title (workbench) null)
+(defun workbench--update-title (workbench)
+  "Set the native window title from the current channel and unread count."
+  (when (workbench-window workbench)
+    (setf (lightfast:label (workbench-window workbench)) (workbench--window-title workbench)))
+  nil)
+
+(-> workbench--report-unread (workbench) null)
+(defun workbench--report-unread (workbench)
+  "Update the window title and report a change in the total unread count."
+  (let ((count (world-unread-count (workbench-world workbench))))
+    (unless (= count (workbench-unread-count workbench))
+      (setf (workbench-unread-count workbench) count)
+      (workbench--update-title workbench)
+      (when (workbench-unread-callback workbench)
+        (funcall (workbench-unread-callback workbench) count))))
+  nil)
+
 (-> workbench-model (workbench) (or null string))
 (defun workbench-model (workbench)
   "Return the model of the channel shown, or NIL if the model is not known."
@@ -541,6 +578,7 @@ goal comes from the newest goal record seen in the history and in live events."
         (workbench--open-request workbench) (if resume (list :channel channel :directory directory :new-p new-p) selection)
         (workbench-overlay workbench)    nil)
   (unless (workbench-demo-p workbench)
+    (setf (world-current-channel (workbench-world workbench)) nil)
     (setf (workbench-session workbench)
           (session-open (workbench-world workbench) (workbench-queue workbench)
                         :generation (workbench-generation workbench)
@@ -849,6 +887,9 @@ regardless of which channel is shown when the function returns."
       (setf (workbench-session workbench) nil)))
   (unless (workbench-demo-p workbench)
     (world-stop-watching (workbench-world workbench)))
+  (let ((callback (shiftf (workbench-unread-callback workbench) nil)))
+    (when callback
+      (funcall callback 0)))
   nil)
 
 
@@ -1122,10 +1163,7 @@ composer until the agent takes it up."
     (unless (eq working-p (workbench-working-p workbench))
       (setf (workbench-working-p workbench)     working-p
             (workbench-working-since workbench) (and working-p (get-universal-time)))))
-  (let ((window (workbench-window workbench)))
-    (when window
-      (setf (lightfast:label window) (format nil "~A - Autolith" (workbench-title workbench)))))
-  nil)
+  (workbench--update-title workbench))
 
 (-> workbench-waiting (workbench) list)
 (defun workbench-waiting (workbench)
@@ -1497,11 +1535,16 @@ composer until the agent takes it up."
 (-> workbench-drain (workbench) null)
 (defun workbench-drain (workbench)
   "Apply all events waiting in the queue of WORKBENCH, and update the channel tree of the world."
+  ;; Sample the focus of the whole window before an attachment can mark a channel as read.
+  (unless (workbench-demo-p workbench)
+    (let ((window (workbench-window workbench)))
+      (when (world-refresh (workbench-world workbench) :focused-p (and window (lightfast:window-focused-p window)))
+        (workbench-redraw workbench))))
   ;; Guard each event by itself, so that a failed event does not stop the rest.
   (dolist (event (ui-queue-drain (workbench-queue workbench)))
     (with-stage-guard ("Applying what the channel said")
       (workbench-apply workbench event)))
-  (when (and (not (workbench-demo-p workbench))
-             (world-refresh (workbench-world workbench)))
-    (workbench-redraw workbench))
+  ;; Switching channels also projects the catalogue without a new server revision.
+  (unless (workbench-demo-p workbench)
+    (workbench--report-unread workbench))
   nil)

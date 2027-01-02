@@ -47,3 +47,28 @@
       (let ((child (second (catalogue-view-channels view))))
         (fiveam:is (equal "elsewhere" (getf child :parent)))
         (fiveam:is (eq ':idle (getf child :state)))))))
+
+(fiveam:test unread-messages-across-workspaces
+  "Test that only messages in top-level chats count, even when whole workspaces are folded."
+  (let* ((view     (make-catalogue-view))
+         (topology '((:kind :home :channel-id "home")
+                     (:kind :workspace :key "a")
+                     (:kind :channel :channel-id "one" :depth 0 :parent "home")
+                     (:kind :channel :channel-id "child" :depth 1 :parent "one")
+                     (:kind :workspace :key "b")
+                     (:kind :channel :channel-id "two" :depth 0)
+                     (:kind :channel :channel-id "remote-child" :depth 0 :parent "one"))))
+    (catalogue-project view (make-catalogue-snapshot :topology topology) t)
+    (let ((snapshot (make-catalogue-snapshot
+                     :topology topology
+                     :statuses '((:channel-id "home" :pending 7)
+                                 (:channel-id "one" :message-count 3 :mention-count 1)
+                                 (:channel-id "child" :message-count 4)
+                                 (:channel-id "two" :message-count 2)
+                                 (:channel-id "remote-child" :message-count 8)))))
+      (dolist (open-p '(nil t))
+        (setf (gethash "a" (catalogue-view-folds view)) open-p
+              (gethash "b" (catalogue-view-folds view)) open-p)
+        (catalogue-project view snapshot t)
+        (fiveam:is (= (if open-p 6 3) (length (catalogue-view-entries view))))
+        (fiveam:is (= 5 (catalogue-view-unread-count view)))))))

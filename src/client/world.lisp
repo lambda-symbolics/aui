@@ -254,20 +254,27 @@
   (catalogue-project (world--catalogue world) (first (world--catalogue-shown world))
                      (world--catalogue-online-p world)))
 
-(-> world-refresh (world) boolean)
-(defun world-refresh (world)
-  "Take the latest complete catalogue without blocking on the server."
+(-> world-refresh (world &key (:focused-p boolean)) boolean)
+(defun world-refresh (world &key (focused-p (catalogue-view-focused-p (world--catalogue world))))
+  "Take the latest complete catalogue. Mark the current channel as read only while the window has focus."
   (multiple-value-bind (latest online-p)
       (bordeaux-threads:with-lock-held ((world--catalogue-lock world))
         (let ((latest (world--catalogue-latest world)))
           (values latest (and latest (eq (rest latest) (world--catalogue-source world))))))
     (when (or (not (eq latest (world--catalogue-shown world)))
-              (not (eq online-p (world--catalogue-online-p world))))
+              (not (eq online-p (world--catalogue-online-p world)))
+              (not (eq focused-p (catalogue-view-focused-p (world--catalogue world)))))
       (when (and online-p (not (eq (rest latest) (rest (world--catalogue-shown world)))))
         (clrhash (catalogue-view-seen (world--catalogue world))))
       (setf (world--catalogue-shown world) latest
-            (world--catalogue-online-p world) online-p)
+            (world--catalogue-online-p world) online-p
+            (catalogue-view-focused-p (world--catalogue world)) focused-p)
       (world--project-catalogue world))))
+
+(-> world-unread-count (world) (integer 0))
+(defun world-unread-count (world)
+  "Return the number of unread messages in top-level channels across all workspaces."
+  (catalogue-view-unread-count (world--catalogue world)))
 
 (-> world-entries (world) list)
 (defun world-entries (world)
