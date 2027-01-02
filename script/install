@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build AUI and unslop, then link both commands into the user's path.
-# On macOS, also install an application for the Dock and Spotlight.
+# Install the application for Linux desktops or the macOS Dock and Spotlight.
 #
 # Requirements:
 #   - Autolith on PATH or AUI_AUTOLITH_ROOT pointing to its release or checkout.
@@ -67,4 +67,30 @@ LAUNCHER
     rm -rf "$(dirname "$iconset")"
   fi
   echo "Installed $application"
+elif [[ $(uname -s) == Linux ]]; then
+  applications=${XDG_DATA_HOME:-$HOME/.local/share}/applications
+  desktop=$applications/aui.desktop
+  if [[ ! -e $desktop && ! -L $desktop && ! -L $applications && ! $root =~ [[:cntrl:]] ]]; then
+    mkdir -p "$applications"
+    temporary=$(mktemp -d "$applications/.aui.XXXXXX")
+    trap 'rm -f -- "$temporary/aui.desktop"; rmdir -- "$temporary"' EXIT
+    # Escape backslashes in both fields and quote the command for Exec.
+    icon=${root//\\/\\\\}
+    executable=${icon//\\/\\\\}
+    executable=${executable//%/%%}
+    executable=${executable//\"/\\\\\"}
+    executable=${executable//\$/\\\\\$}
+    executable=${executable//\`/\\\\\`}
+    cat > "$temporary/aui.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Autolith
+Exec="$executable/bin/aui" open
+Icon=$icon/assets/icon.png
+StartupWMClass=aui
+Categories=Development;
+DESKTOP
+    ln -- "$temporary/aui.desktop" "$applications/"
+    echo "Installed $desktop"
+  fi
 fi

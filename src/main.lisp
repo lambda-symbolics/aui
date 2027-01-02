@@ -90,6 +90,31 @@
   (let* ((queue     (make-ui-queue :wakeup #'lightfast:awake))
          (workbench (make-instance 'workbench :launch launch :world (launch-world launch) :queue queue)))
     (workbench--reset-channel workbench)
+    (if (or (launch-demo-p launch) (launch-shot launch))
+        (main--run workbench)
+        (main--run-with-badge workbench)))
+  nil)
+
+(-> main--run-with-badge (workbench) null)
+(defun main--run-with-badge (workbench)
+  "Run the live interface and clear the desktop badge on exit."
+  #+darwin
+  (setf (workbench-unread-callback workbench)
+        (lambda (count)
+          (lightfast:set-dock-badge (and (plusp count) (write-to-string count)))))
+  #+linux
+  (launcher-call-with-badge
+   (lambda (publish)
+     (setf (workbench-unread-callback workbench) publish)
+     (main--run workbench)))
+  #-linux
+  (main--run workbench)
+  nil)
+
+(-> main--run (workbench) null)
+(defun main--run (workbench)
+  "Build the window and serve events until the window closes."
+  (let ((launch (workbench-launch workbench)))
     (window-build workbench)
     (main--start workbench)
     (window-show workbench)
@@ -108,7 +133,7 @@
       (window-arrange workbench)
       (save-window-picture (workbench-window workbench) (launch-shot launch))
       (workbench-close workbench)
-      (return-from run-interface nil))
+      (return-from main--run nil))
     (when (launch-shot launch)
       (lightfast:add-timeout (launch-shot-after launch)
                              (lambda ()

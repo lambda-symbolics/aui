@@ -8,14 +8,14 @@ channels in a native window on Linux, macOS or NetBSD.
 ## Install
 
 You need Autolith with the [native channel protocol](https://github.com/lambda-symbolics/autolith/blob/627e43c0c5b7f7cabb054b9c1518b6ffdd2c8071/docs/client-protocol.org) from commit `627e43c0`,
-FLTK 1.4 and a C++17 compiler. Use a current checkout of Lightfast with
-`on-input` and the character-indexed text operations. Autolith v0.76.0 and
+FLTK 1.4 and a C++17 compiler. Use Lightfast with `window-focused-p` and,
+on macOS, `set-dock-badge` (commit `ce371391` or later). Autolith v0.76.0 and
 earlier releases predate the native service.
 
 | System | Packages |
 |---|---|
 | macOS | `brew install fltk` |
-| Arch | `pacman -S fltk` |
+| Arch | `pacman -S fltk glib2` |
 | NetBSD | from pkgsrc: `x11/fltk`, `devel/gmake`, `shells/bash`, `devel/pkgconf` |
 
 Install the [Autolith build prerequisites](https://github.com/lambda-symbolics/autolith/blob/627e43c0c5b7f7cabb054b9c1518b6ffdd2c8071/docs/clanker-guide.org#source-checkout)
@@ -58,6 +58,15 @@ aui -C ~/work/project   # start as if in that directory
 ```
 
 Use the usual Autolith options. Commands such as `aui auth` run in the terminal.
+
+The number in the window title is the total of unread messages in top-level
+chats, including folded chats. If you minimize the window or switch to another
+application, new messages in the current chat count as unread until you return.
+
+You can also see the count on the macOS Dock or on Linux launchers that
+support Unity badges. On Linux, run `script/install` to install `aui.desktop`.
+You need GLib and a session bus. On GNOME without a compatible dock, open
+the notification list in the top bar to see the count.
 
 To start AUI from Autolith, run `autolith client -- aui --client`.
 Use `--client` to read the private endpoint from standard input.

@@ -36,6 +36,7 @@
                 #:alexandria
                 #:autolith
                 #:babel
+                (:feature :linux #:cffi)
                 #:cl-base64
                 #:ironclad
                 #:clinedi
@@ -45,6 +46,7 @@
                 #:parenchek
                 #:lisp-layout
                 #:sito
+                (:feature :linux #:sb-concurrency)
                 #:sb-posix
                 #:bordeaux-threads)
   :serial      t
@@ -105,6 +107,7 @@
        (:file "console")
        (:file "window")
        (:file "demo")))
+     (:file "launcher" :if-feature :linux)
      (:file "main"))))
   :in-order-to ((asdf:test-op (asdf:test-op #:aui/tests))))
 
@@ -184,6 +187,7 @@
      (:file "links-tests")
      (:file "composer-tests")
      (:file "completion-tests")
+     (:file "launcher-tests" :if-feature :linux)
      (:file "launch-tests"))))
   :perform     (asdf:test-op (operation component)
                  (declare (ignore operation component))
